@@ -12,22 +12,27 @@ import com.music.innertube.models.getContinuation
 import com.music.innertube.models.oddElements
 import com.music.innertube.models.response.BrowseResponse
 import com.music.innertube.pages.ChartsPage
+import com.music.innertube.pages.LibraryPage
 import io.ktor.client.call.body
 import kotlinx.serialization.json.Json
 
 internal object ChartsMapper {
     suspend fun getChartsPage(innerTube: InnerTube, continuation: String?): Result<ChartsPage> = runCatching {
-        val response = innerTube.browse(
-            client = WEB_REMIX,
-            browseId = "FEmusic_charts",
-            params = "ggMGCgQIgAQ%3D",
-            continuation = continuation
-        ).body<BrowseResponse>()
+        val response = if (continuation == null) {
+            innerTube.browse(WEB_REMIX, browseId = "FEmusic_charts", params = "ggMGCgQIgAQ%3D")
+        } else {
+            innerTube.browse(WEB_REMIX, continuation = continuation)
+        }
+        parseCharts(response.body())
+    }
 
+    internal fun parseCharts(response: BrowseResponse): ChartsPage {
+        val initial = response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()
+            ?.tabRenderer?.content?.sectionListRenderer
+        val continuation = response.continuationContents?.sectionListContinuation
         val sections = mutableListOf<ChartsPage.ChartSection>()
 
-        response.contents?.singleColumnBrowseResultsRenderer?.tabs?.firstOrNull()
-            ?.tabRenderer?.content?.sectionListRenderer?.contents?.forEach { content ->
+        (continuation?.contents ?: initial?.contents.orEmpty()).forEach { content ->
 
             content.musicCarouselShelfRenderer?.let { renderer ->
                 val title = renderer.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs?.firstOrNull()?.text
@@ -76,9 +81,9 @@ internal object ChartsMapper {
             }
         }
 
-        ChartsPage(
+        return ChartsPage(
             sections = sections,
-            continuation = response.continuationContents?.sectionListContinuation?.continuations?.getContinuation()
+            continuation = (continuation?.continuations ?: initial?.continuations)?.getContinuation(),
         )
     }
 
@@ -131,7 +136,7 @@ internal object ChartsMapper {
                         chartChange = thirdColumn?.runs?.getOrNull(1)?.text
                     )
                 }
-                else -> null
+                else -> LibraryPage.fromMusicResponsiveListItemRenderer(renderer)
             }
         } catch (e: Exception) {
             println("Error converting chart item: ${e.message}\n${Json.encodeToString(renderer)}")
@@ -178,7 +183,7 @@ internal object ChartsMapper {
                         } == true
                     )
                 }
-                else -> null
+                else -> LibraryPage.fromMusicTwoRowItemRenderer(renderer)
             }
         } catch (e: Exception) {
             println("Error converting two row item: ${e.message}\n${Json.encodeToString(renderer)}")

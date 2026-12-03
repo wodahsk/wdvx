@@ -139,9 +139,10 @@ fun ChartsScreen(
         }
     }
 
-    val heroUrl = remember(chartsPage) {
-        chartsPage?.sections?.firstOrNull()?.items?.filterIsInstance<SongItem>()?.firstOrNull()?.thumbnail
+    val songSections = remember(chartsPage) {
+        chartsPage?.sections.orEmpty().filter { section -> section.items.any { it is SongItem } }
     }
+    val heroUrl = songSections.firstOrNull()?.items?.filterIsInstance<SongItem>()?.firstOrNull()?.thumbnail
     val heroSource = rememberHeroSource(
         staticArt = heroUrl,
         songs = emptyList()
@@ -258,7 +259,7 @@ fun ChartsScreen(
                         )
                     }
 
-                    chartsPage?.sections?.filter { it.title != "Top music videos" }?.forEach { section ->
+                    songSections.filter { it.title != "Top music videos" }.forEach { section ->
                         item(key = "section_title_${section.title}") {
                             NavigationTitle(
                                 title = when (section.title) {
@@ -359,7 +360,7 @@ fun ChartsScreen(
                         }
                     }
 
-                    chartsPage?.sections?.find { it.title == "Top music videos" }?.let { topVideosSection ->
+                    songSections.find { it.title == "Top music videos" }?.let { topVideosSection ->
                         item(key = "top_videos_title") {
                             NavigationTitle(
                                 title = stringResource(R.string.top_music_videos),

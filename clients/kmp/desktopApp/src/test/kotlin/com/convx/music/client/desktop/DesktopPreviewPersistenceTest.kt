@@ -52,6 +52,7 @@ class DesktopPreviewPersistenceTest {
         val library = DesktopMediaLibrary(File(temporary.root, "index.json"), File(temporary.root, "art"), RecordingLibraryWriter())
         try {
             library.addFolder(File(temporary.root, "missing")).join()
+            library.awaitReady()
             assertTrue(library.state.value.message.orEmpty().contains("unavailable"))
             assertTrue(library.state.value.index.folders.isEmpty())
         } finally { library.close() }

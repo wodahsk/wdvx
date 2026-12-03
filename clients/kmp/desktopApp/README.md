@@ -16,6 +16,8 @@ Use **Edit album** to change its name or tracks. **Delete album** removes the al
 
 In **Library → Artists**, you can browse the artists from your local and downloaded tracks without signing in. The list updates as you download or import music in the app. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
 
+When signed out, **History** shows local and streamed tracks recently played on this computer. **Charts** shows public YouTube Music rankings without signing in. It requires an internet connection.
+
 ### Audio converter
 
 In **Settings → Audio Converter**, choose one or more local files and an output format (MP3, WAV, FLAC, or M4A/AAC). If you select multiple files, choose an output folder. The converter adds a number when an output filename is already in use. Conversion works offline and keeps the original files.

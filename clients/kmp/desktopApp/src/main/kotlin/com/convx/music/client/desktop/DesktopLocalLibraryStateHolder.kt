@@ -32,6 +32,15 @@ private fun DesktopLibraryTrack.toLocalSong(favourites: Set<CatalogId>): Desktop
     return DesktopLocalSong(id, playback.copy(artworkUrl = artwork), album, favorite || playback.catalogId() in favourites)
 }
 
+private fun DesktopMediaIndex.historySongs(favourites: Set<CatalogId>): List<DesktopLocalSong> {
+    val files = tracks.associateBy(DesktopLibraryTrack::playbackCatalogId)
+    val previous = tracks.mapNotNull { file -> file.lastPlayedAt?.let { DesktopRecentPlay(file.request(), it) } }
+    return (recentPlays + previous).sortedByDescending { it.playedAt }.distinctBy { it.track.catalogId() }.map { play ->
+        val id = play.track.catalogId()
+        files[id]?.toLocalSong(favourites) ?: play.track.catalogTrack().toLocalSong(favourite = id in favourites)
+    }
+}
+
 internal data class DesktopLocalLibraryPage(
     val route: DesktopLocalRoute = DesktopLocalRoute.Collection(DesktopDestination.LOCAL_MUSIC),
     val title: String = "Local Music",
@@ -168,14 +177,16 @@ internal class DesktopLocalLibraryStateHolder(
             is DesktopLocalRoute.Playlist -> emptyList()
             is DesktopLocalRoute.Folder -> all.filter { java.nio.file.Path.of(it.filePath).startsWith(java.nio.file.Path.of(route.path)) }
             is DesktopLocalRoute.Collection -> when (route.destination) {
-                DesktopDestination.HISTORY -> all.filter { it.lastPlayedAt != null }.sortedByDescending { it.lastPlayedAt }
+                DesktopDestination.HISTORY -> emptyList()
                 DesktopDestination.LIKED -> all.filter { it.favorite }
                 DesktopDestination.LIBRARY -> all.sortedByDescending { it.addedAt }
                 else -> all.sortedBy { it.title.lowercase() }
             }
         }
         val favorites = media.index.favoriteCatalogIds()
-        val songs = if (nav.route is DesktopLocalRoute.Playlist) {
+        val songs = if (collection == DesktopDestination.HISTORY) {
+            media.index.historySongs(favorites)
+        } else if (nav.route is DesktopLocalRoute.Playlist) {
             val filesById = all.associateBy { it.id }
             val downloadsById = all.filter { it.downloadedFrom != null }.associateBy { it.downloadedFrom?.id }
             entries.mapNotNull { entry ->

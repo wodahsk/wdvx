@@ -43,6 +43,8 @@ internal data class DesktopLibraryTrack(
     fun request() = downloadedFrom ?: PlaybackRequestTrack(LOCAL_MUSIC_PROVIDER, id, title, artists, durationMs,
         artworkPath?.let { File(it).toURI().toString() })
 
+    fun playbackCatalogId() = downloadedFrom?.catalogId() ?: CatalogId(LOCAL_MUSIC_PROVIDER, id)
+
     fun catalogEntry() = CatalogEntry.Track(CatalogId(LOCAL_MUSIC_PROVIDER, id), title,
         listOfNotNull(artworkPath?.let { File(it).toURI().toString() }), artists.map { CatalogArtist(null, it) },
         album?.let { CatalogAlbumReference(null, it) }, durationMs, false, false, true, favorite)
@@ -68,6 +70,9 @@ internal data class DesktopDownload(
 internal data class DesktopCustomAlbum(val id: String, val title: String, val songs: List<CatalogId>)
 
 @Serializable
+internal data class DesktopRecentPlay(val track: PlaybackRequestTrack, val playedAt: Long)
+
+@Serializable
 internal data class DesktopMediaIndex(
     val folders: List<String> = emptyList(),
     val tracks: List<DesktopLibraryTrack> = emptyList(),
@@ -78,6 +83,7 @@ internal data class DesktopMediaIndex(
     val favoriteAlbums: List<CatalogEntry.Album> = emptyList(),
     val favoriteLocalAlbumKeys: Set<String> = emptySet(),
     @SerialName("downloadAlbums") val customAlbums: List<DesktopCustomAlbum> = emptyList(),
+    val recentPlays: List<DesktopRecentPlay> = emptyList(),
 ) {
     fun folderAlbumTracks(): Map<CatalogId, DesktopLibraryTrack> {
         if (folders.isEmpty()) return emptyMap()
@@ -85,7 +91,7 @@ internal data class DesktopMediaIndex(
         return tracks.asSequence().filter { track ->
             val path = Path.of(track.filePath).normalize()
             roots.any(path::startsWith)
-        }.associateBy { track -> track.downloadedFrom?.catalogId() ?: CatalogId(LOCAL_MUSIC_PROVIDER, track.id) }
+        }.associateBy(DesktopLibraryTrack::playbackCatalogId)
     }
 
     fun customAlbumTracks() = completedDownloadTracks() + folderAlbumTracks()
@@ -141,9 +147,10 @@ internal class DesktopMediaLibrary(
     init {
         scope.launch {
             val index = readIndex(indexFile) ?: readIndex(File(indexFile.path + ".bak")) ?: DesktopMediaIndex()
-            mutableState.value = DesktopMediaLibraryState(index.copy(downloads = index.downloads.map {
+            val loaded = index.copy(downloads = index.downloads.map {
                 if (it.status in listOf(DesktopDownloadStatus.DOWNLOADING, DesktopDownloadStatus.QUEUED)) it.copy(status = DesktopDownloadStatus.PAUSED) else it
-            }))
+            })
+            mutableState.update { it.copy(index = loaded) }
             ready.complete(Unit)
         }
     }
@@ -301,12 +308,25 @@ internal class DesktopMediaLibrary(
     }
 
     fun recordPlayed(track: PlaybackRequestTrack) = scope.launch {
-        ready.await()
-        if (mutableState.value.index.tracks.none { it.request().id == track.id && it.request().providerId == track.providerId }) return@launch
-        updateIndex { it.copy(tracks = it.tracks.map { item ->
-            if (item.request().id == track.id && item.request().providerId == track.providerId)
-                item.copy(playCount = item.playCount + 1, lastPlayedAt = System.currentTimeMillis()) else item
-        }) }
+        val id = track.catalogId()
+        try {
+            updateIndex { index ->
+                val playedAt = System.currentTimeMillis()
+                val previous = index.recentPlays.filterNot { it.track.catalogId() == id }
+                index.copy(
+                    tracks = index.tracks.map { item ->
+                        if (item.playbackCatalogId() == id) item.copy(playCount = item.playCount + 1, lastPlayedAt = playedAt)
+                        else item
+                    },
+                    // shortcut: keep 500 recent tracks in the index, move history to a database for longer retention.
+                    recentPlays = (listOf(DesktopRecentPlay(track, playedAt)) + previous).take(500),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            report("Couldn't save your listening history.")
+        }
     }
 
     fun downloadedFile(track: PlaybackRequestTrack): File? = mutableState.value.index.tracks.firstOrNull {

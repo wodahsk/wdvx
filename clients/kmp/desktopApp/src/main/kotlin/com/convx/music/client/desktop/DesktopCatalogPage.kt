@@ -85,7 +85,7 @@ internal fun DesktopCatalogPage(
     val isSearch = destination == DesktopDestination.SEARCH && entry == null
     val isHome = destination == DesktopDestination.HOME && entry == null
     val libraryPage = destination in listOf(DesktopDestination.LIBRARY, DesktopDestination.SONGS, DesktopDestination.LIKED,
-        DesktopDestination.ALBUMS, DesktopDestination.ARTISTS, DesktopDestination.PLAYLISTS, DesktopDestination.UPLOADS, DesktopDestination.HISTORY)
+        DesktopDestination.ALBUMS, DesktopDestination.ARTISTS, DesktopDestination.PLAYLISTS, DesktopDestination.HISTORY)
     val accountRequired = libraryPage && destination != DesktopDestination.ALBUMS && !signedIn && entry == null
     var alphabetical by remember(destination, entry?.id) { mutableStateOf(false) }
     var collectionQuery by remember(entry?.id) { mutableStateOf("") }
@@ -164,6 +164,7 @@ internal fun DesktopCatalogPage(
                     isSearch && state.searchQuery.isBlank() -> "Search songs, artists, albums, and playlists."
                     isSearch -> "No results for “${state.searchQuery}”."
                     destination == DesktopDestination.ALBUMS && !signedIn -> "No favourite albums yet. Use the star on an album from Search."
+                    destination == DesktopDestination.CHARTS && entry == null -> "Charts aren't available right now."
                     else -> "Your music will appear here."
                 }, color = palette.muted, fontSize = 15.sp)
             }
@@ -196,7 +197,7 @@ internal fun DesktopCatalogPage(
                     val entries = if (alphabetical) section.entries.sortedBy { it.title.lowercase() } else section.entries
                     if (entries.isEmpty()) return@forEachIndexed
                     val songSection = entries.all { it is CatalogEntry.Track }
-                    val table = songSection && (isSearch || destination in listOf(DesktopDestination.SONGS, DesktopDestination.LIKED, DesktopDestination.UPLOADS, DesktopDestination.HISTORY))
+                    val table = songSection && (isSearch || destination in listOf(DesktopDestination.SONGS, DesktopDestination.LIKED, DesktopDestination.HISTORY))
                     if (isSearch && state.searchQuery.isBlank() && entries.all { it is CatalogEntry.Browse }) {
                         item(key = "categories-heading:$section.id") {
                             Text(section.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 26.dp, bottom = 14.dp))

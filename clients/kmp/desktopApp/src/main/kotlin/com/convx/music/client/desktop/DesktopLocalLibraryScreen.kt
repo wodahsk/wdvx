@@ -213,7 +213,8 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                       when {
                           page.route is DesktopLocalRoute.CustomAlbum -> Text("No songs in this album are currently available.", color = palette.muted, fontSize = 14.sp)
                           detail -> Text("No songs here yet. Use Add to Playlist from a song's menu.", color = palette.muted, fontSize = 14.sp)
-                         collection == DesktopDestination.LIKED -> Text("No favourite songs yet. Use the star next to a song.", color = palette.muted, fontSize = 15.sp)
+                          collection == DesktopDestination.LIKED -> Text("No favourite songs yet. Use the star next to a song.", color = palette.muted, fontSize = 15.sp)
+                          collection == DesktopDestination.HISTORY -> Text("Play a song to start your listening history.", color = palette.muted, fontSize = 15.sp)
                          else -> EmptyMusicLibrary(media)
                      }
                 }

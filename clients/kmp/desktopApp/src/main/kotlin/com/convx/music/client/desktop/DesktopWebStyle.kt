@@ -35,9 +35,13 @@ internal val DesktopSurface: Color @Composable get() = desktopPalette().surface
 internal val DesktopSeparator: Color @Composable get() = desktopPalette().separator
 
 @Composable
-internal fun desktopAccentForeground(color: Color): Color {
+internal fun desktopAccentForeground(color: Color, icon: Boolean = false): Color {
     if (color.copy(alpha = 1f) != Color(0xFFFA233B)) return color
-    val blue = if (IosTheme.colors.isDark) Color(0xFF7EA4E0) else Color(0xFF193B73)
+    val blue = when {
+        !IosTheme.colors.isDark -> Color(0xFF193B73)
+        icon -> Color(0xFF3C79C5)
+        else -> Color(0xFF7EA4E0)
+    }
     return blue.copy(alpha = color.alpha)
 }
 

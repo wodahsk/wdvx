@@ -236,7 +236,6 @@ internal enum class DesktopDestination(val title: String, val icon: DesktopGlyph
     LIBRARY("Recently Added", DesktopGlyphKind.HISTORY),
     ALBUMS("Albums", DesktopGlyphKind.ALBUM),
     ARTISTS("Artists", DesktopGlyphKind.ARTIST),
-    UPLOADS("Uploads", DesktopGlyphKind.MUSIC_NOTE),
     HISTORY("History", DesktopGlyphKind.HISTORY),
     LOCAL_MUSIC("Local Music", DesktopGlyphKind.FOLDER),
     DOWNLOADS("Downloads", DesktopGlyphKind.DOWNLOAD),
@@ -324,7 +323,7 @@ private fun DesktopWorkspace(
     val localScope = preferences.localMode || destination == DesktopDestination.LOCAL_MUSIC ||
         destination == DesktopDestination.DOWNLOADS || (!signedIn && destination in setOf(
             DesktopDestination.SONGS, DesktopDestination.LIKED, DesktopDestination.PLAYLISTS, DesktopDestination.LIBRARY,
-            DesktopDestination.ARTISTS,
+            DesktopDestination.ARTISTS, DesktopDestination.HISTORY,
         ))
     val customAlbumVisible = destination == DesktopDestination.ALBUMS && catalogState.currentEntry == null &&
         localPage.route is DesktopLocalRoute.CustomAlbum
@@ -393,7 +392,6 @@ private fun DesktopWorkspace(
                 else catalog.clear(destination.title)
             }
             DesktopDestination.ARTISTS -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.ARTISTS)
-            DesktopDestination.UPLOADS -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.UPLOADED_TRACKS)
             DesktopDestination.HISTORY -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.HISTORY)
             DesktopDestination.SETTINGS -> Unit
             DesktopDestination.LOCAL_MUSIC, DesktopDestination.DOWNLOADS -> Unit
@@ -407,12 +405,14 @@ private fun DesktopWorkspace(
     LaunchedEffect(preferences.localMode) { search.setOnline(!preferences.localMode) }
     LaunchedEffect(preferences.localMode) { if (preferences.localMode) downloads.pauseAll() }
     LaunchedEffect(playbackController, localLibrary) {
-        var last: String? = null
+        var lastPlaybackId: Long? = null
         playbackController.playbackSnapshot.collect { snapshot ->
-            val key = snapshot.track?.let { "${it.providerId}:${it.id}" }
-            if (snapshot.isPlaying && key != null && key != last) {
-                last = key
-                snapshot.track?.let { localLibrary.recordPlayed(com.convx.music.playback.PlaybackRequestTrack(it.providerId, it.id, it.title, it.artists, snapshot.durationMs, it.artworkUrl)) }
+            val track = snapshot.track
+            if (snapshot.isPlaying && track != null && snapshot.playbackId != lastPlaybackId) {
+                lastPlaybackId = snapshot.playbackId
+                localLibrary.recordPlayed(com.convx.music.playback.PlaybackRequestTrack(
+                    track.providerId, track.id, track.title, track.artists, snapshot.durationMs, track.artworkUrl,
+                ))
             }
         }
     }
@@ -952,8 +952,9 @@ private fun DesktopSidebar(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                (listOf(DesktopDestination.HISTORY) + if (localMode) emptyList() else listOf(DesktopDestination.UPLOADS, DesktopDestination.CHARTS)).forEach { item ->
-                    SidebarItem(item, selected == item) { onDestinationSelected(item) }
+                SidebarItem(DesktopDestination.HISTORY, selected == DesktopDestination.HISTORY) { onDestinationSelected(DesktopDestination.HISTORY) }
+                if (!localMode) {
+                    SidebarItem(DesktopDestination.CHARTS, selected == DesktopDestination.CHARTS) { onDestinationSelected(DesktopDestination.CHARTS) }
                 }
             }
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -1613,7 +1614,7 @@ internal fun DesktopGlyph(kind: DesktopGlyphKind, color: Color, size: Dp, select
         size = size,
         weight = SfWeight.Bold,
         mode = SfRenderingMode.Monochrome,
-        tint = desktopAccentForeground(color),
+        tint = desktopAccentForeground(color, icon = true),
         contentDescription = null,
     )
 }

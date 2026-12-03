@@ -43,7 +43,7 @@ internal fun DesktopSearchToolbar(
 ) {
     val palette = desktopPalette()
     val colors = MacosTheme.colorScheme
-    val iconAccent = desktopAccentForeground(colors.accent)
+    val iconAccent = desktopAccentForeground(colors.accent, icon = true)
     val iconColors = remember(colors, iconAccent) { colors.copy(accent = iconAccent) }
     Box(modifier.fillMaxWidth().height(72.dp)) {
         Box(Modifier.matchParentSize()
