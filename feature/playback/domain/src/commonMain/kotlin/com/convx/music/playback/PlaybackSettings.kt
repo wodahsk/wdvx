@@ -51,6 +51,7 @@ data class PlaybackSettings(
     val recentSearches: List<String> = emptyList(),
     val appearance: AppearanceSettings = AppearanceSettings(),
     val playerCustomization: PlayerCustomization = PlayerCustomization(),
+    val desktopMediaSharingEnabled: Boolean = false,
 ) {
     val transitionMode: PlaybackTransitionMode
         get() = when {

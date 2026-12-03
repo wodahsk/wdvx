@@ -67,6 +67,8 @@ data class PlaybackSnapshot(
     val canSkipNext: Boolean,
     val errorMessage: String? = null,
     val audioOutput: PlaybackAudioOutput? = null,
+    /** Changes when the host starts a new play, including a repeat of the same track. */
+    val playbackId: Long = 0L,
 ) {
     companion object {
         val EMPTY = PlaybackSnapshot(

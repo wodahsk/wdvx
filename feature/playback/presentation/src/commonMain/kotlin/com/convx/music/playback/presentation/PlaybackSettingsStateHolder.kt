@@ -67,6 +67,7 @@ class PlaybackSettingsStateHolder(
     fun setBitPerfectEnabled(enabled: Boolean) = updateSettings { it.copy(bitPerfectEnabled = enabled) }
     fun setAudioOutputDevice(id: String?) = updateSettings { it.copy(audioOutputDeviceId = id).normalized() }
     fun setLocalMode(enabled: Boolean) = updateSettings { it.copy(localMode = enabled) }
+    fun setDesktopMediaSharing(enabled: Boolean) = updateSettings { it.copy(desktopMediaSharingEnabled = enabled) }
     fun updatePlayerCustomization(transform: (com.convx.music.playback.PlayerCustomization) -> com.convx.music.playback.PlayerCustomization) =
         updateSettings { it.copy(playerCustomization = transform(it.playerCustomization).normalized()) }
     fun updateAppearance(transform: (com.convx.music.playback.AppearanceSettings) -> com.convx.music.playback.AppearanceSettings) =

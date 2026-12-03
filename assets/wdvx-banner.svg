@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320">
+  <title>wdvx — Sua música, no seu ritmo</title>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#081329"/>
+      <stop offset="1" stop-color="#1c3e76"/>
+    </linearGradient>
+    <linearGradient id="wave" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#eef5ff"/>
+      <stop offset="1" stop-color="#8abcf5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1000" height="320" rx="22" fill="url(#background)"/>
+  <g fill="none" stroke="#6e9ad7" opacity=".3">
+    <circle cx="820" cy="160" r="104"/>
+    <circle cx="820" cy="160" r="126"/>
+    <circle cx="820" cy="160" r="151"/>
+    <path d="M713 63a147 147 0 0 1 107-47m108 242a147 147 0 0 1-108 46" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <circle cx="820" cy="160" r="80" fill="#10264d" stroke="#4b77b6" stroke-width="2"/>
+  <path d="M739 160h26l18 29 22-65 24 79 23-43h49" fill="none" stroke="url(#wave)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M70 94h53" stroke="#83b5f4" stroke-width="4" stroke-linecap="round"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="64" y="188" fill="#eef5ff" font-size="100" font-weight="700">wdvx</text>
+    <text x="70" y="232" fill="#adc8ec" font-size="24">Sua música, no seu ritmo</text>
+  </g>
+</svg>

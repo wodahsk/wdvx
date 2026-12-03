@@ -1,38 +1,15 @@
 <div align="center">
-  <img src="assets/banner dark.png" width="1000" alt="Convx poster with the words Just Listen and a phone displaying the music player">
-  <h1>Convx</h1>
-  <p><strong>An open-source Android music player with a calm, glass-inspired interface.</strong></p>
-  <p>
-    <a href="https://github.com/cosmictaserdev-creator/Convx/releases/tag/2.0.4-nightly">
-      <img src="https://img.shields.io/badge/Download-Nightly%202.0.4-5268D8?style=for-the-badge&logo=android&logoColor=white" alt="Download Convx Nightly 2.0.4">
-    </a>
-    <a href="https://github.com/cosmictaserdev-creator/Convx/releases/latest">
-      <img src="https://img.shields.io/badge/Stable-Outdated-888888?style=for-the-badge&logo=android&logoColor=white" alt="The current stable Convx release is outdated">
-    </a>
-  </p>
-  <p>
-    <a href="https://github.com/cosmictaserdev-creator/Convx/releases">
-      <img src="https://img.shields.io/github/downloads/cosmictaserdev-creator/Convx/total?style=for-the-badge&label=total%20downloads&logo=github" alt="Total Convx release downloads">
-    </a>
-  </p>
-  <p>
-    <a href="https://ko-fi.com/cosmictaser">
-      <img src="https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support Convx on Ko-fi">
-    </a>
-    <a href="upi://pay?pa=cosmictaser%40okicici&pn=CosmicTaser&cu=INR">
-      <img src="https://img.shields.io/badge/Donate-UPI-6B4EFF?style=for-the-badge" alt="Donate via UPI">
-    </a>
-  </p>
-  <p><strong>UPI ID:</strong> <code>cosmictaser@okicici</code><br><strong>UPI payment link:</strong> <code>upi://pay?pa=cosmictaser%40okicici&amp;pn=CosmicTaser&amp;cu=INR</code></p>
-  <p>
-    <a href=".github/CONTRIBUTING.md">Contributing</a> ·
-    <a href="https://discord.gg/Ejeb4cmzfd">Community</a>
-  </p>
-  <p>
-    <img src="https://img.shields.io/github/license/cosmictaserdev-creator/Convx?style=flat" alt="GPL-3.0 license">
-    <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat&logo=android&logoColor=white" alt="Android 8.0 and later">
-  </p>
+  <img src="assets/wdvx-banner.svg" width="1000" alt="wdvx — Sua música, no seu ritmo">
+  <h1>wdvx</h1>
+  <p><strong>Reprodutor de música para Linux e Windows, baseado no Convx.</strong></p>
+  <p><a href="clients/kmp/desktopApp/README.md">Guia do desktop</a> · <a href="LICENSE">GPL-3.0</a> · <a href="NOTICE">Créditos e avisos</a></p>
 </div>
+
+O wdvx mantém a interface do Convx para PC e inclui biblioteca local, busca, reprodução sem conta e álbuns personalizados para ouvir músicas baixadas offline. Em **Downloads → New album**, dê um nome ao álbum, escolha as músicas e clique em **Save**.
+
+## Convx original (Android)
+
+O código Android vem do [projeto Convx](https://github.com/cosmictaserdev-creator/Convx), criado por [Aryan (Cosmic Taser)](https://github.com/cosmictaserdev-creator). Os links de APK e suporte abaixo pertencem ao projeto original.
 
 > [!WARNING]
 > **The current Stable release is outdated and not working.** Use [Nightly 2.0.4](https://github.com/cosmictaserdev-creator/Convx/releases/tag/2.0.4-nightly) from GitHub while the remaining issues are fixed. A refreshed Stable release will be published soon after they are fixed.
@@ -100,6 +77,8 @@ The Android app uses Jetpack Compose for UI, Media3 for playback, Room for the l
 
 ## Build locally
 
+For the Windows and Linux edition, see the [wdvx desktop guide](clients/kmp/desktopApp/README.md).
+
 ### Requirements
 
 - JDK 21
@@ -131,8 +110,8 @@ AI agents should also follow the [Agent Contribution Guide](AGENT_CONTRIBUTION_G
 
 Convx is an independent project and is not affiliated with, endorsed by, or connected to YouTube, Google, or their affiliates. Some features use unofficial third-party interfaces that may change or stop working. Users are responsible for following applicable laws and service terms.
 
-Convx is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for license and third-party attribution details.
+wdvx and Convx are licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for license and third-party attribution details.
 
 ---
 
-Maintained by [Aryan (Cosmic Taser)](https://github.com/cosmictaserdev-creator).
+Original Convx project maintained by [Aryan (Cosmic Taser)](https://github.com/cosmictaserdev-creator).

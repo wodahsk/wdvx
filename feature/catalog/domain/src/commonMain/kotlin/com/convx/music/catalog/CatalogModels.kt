@@ -1,6 +1,9 @@
 package com.convx.music.catalog
 
+import kotlinx.serialization.Serializable
+
 /** Provider-qualified identity. The raw provider key stays opaque to shared screens. */
+@Serializable
 data class CatalogId(
     val providerId: String,
     val value: String,
@@ -8,11 +11,13 @@ data class CatalogId(
 
 const val YOUTUBE_MUSIC_PROVIDER = "youtube_music"
 
+@Serializable
 data class CatalogArtist(
     val id: CatalogId?,
     val name: String,
 )
 
+@Serializable
 data class CatalogAlbumReference(
     val id: CatalogId?,
     val title: String,
@@ -24,6 +29,7 @@ sealed interface CatalogEntry {
     val title: String
     val artworkUrls: List<String>
 
+    @Serializable
     data class Track(
         override val id: CatalogId,
         override val title: String,
@@ -37,6 +43,7 @@ sealed interface CatalogEntry {
         val isInLibrary: Boolean? = null,
     ) : CatalogEntry
 
+    @Serializable
     data class Album(
         override val id: CatalogId,
         override val title: String,

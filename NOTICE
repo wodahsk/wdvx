@@ -1,3 +1,9 @@
+wdvx is the desktop edition derived from Convx
+(https://github.com/cosmictaserdev-creator/Convx), by Aryan (Cosmic Taser) and
+contributors. The desktop changes and wdvx artwork are licensed under
+the GNU General Public License v3.0; see LICENSE. This edition was modified
+on 2026-12-03 to add download albums and the wdvx desktop branding.
+
 Convx bundles source vendored from third-party open-source projects.
 
 ## Lyrics providers
@@ -17,7 +23,7 @@ by Yos-X and contributors, licensed under GPL-3.0. See LICENSE.
 Portions of the `hig/` module are vendored from compose-hig
 (https://github.com/ienground/compose-hig), Copyright (c) IENGROUND of IENLAB
 and prior contributors (Compose Cupertino project, Scott Lanoue), licensed
-under the Apache License, Version 2.0. See hig/LICENSE for the full license
+under the Apache License, Version 2.0. See core/hig/LICENSE for the full license
 text and individual file headers for per-file copyright notices.
 
 ## Artwork transitions
