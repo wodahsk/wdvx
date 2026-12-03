@@ -34,6 +34,13 @@ internal val DesktopAccent: Color @Composable get() = desktopPalette().accent
 internal val DesktopSurface: Color @Composable get() = desktopPalette().surface
 internal val DesktopSeparator: Color @Composable get() = desktopPalette().separator
 
+@Composable
+internal fun desktopAccentForeground(color: Color): Color {
+    if (color.copy(alpha = 1f) != Color(0xFFFA233B)) return color
+    val blue = if (IosTheme.colors.isDark) Color(0xFF7EA4E0) else Color(0xFF193B73)
+    return blue.copy(alpha = color.alpha)
+}
+
 internal val DefaultDesktopWebFont: FontFamily
     @Composable get() = com.convx.music.designsystem.convxFontFamily()
 

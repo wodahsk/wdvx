@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -64,7 +65,7 @@ internal data class DesktopDownload(
 )
 
 @Serializable
-internal data class DesktopDownloadAlbum(val id: String, val title: String, val songs: List<CatalogId>)
+internal data class DesktopCustomAlbum(val id: String, val title: String, val songs: List<CatalogId>)
 
 @Serializable
 internal data class DesktopMediaIndex(
@@ -76,9 +77,20 @@ internal data class DesktopMediaIndex(
     val favoriteTracks: List<CatalogEntry.Track> = emptyList(),
     val favoriteAlbums: List<CatalogEntry.Album> = emptyList(),
     val favoriteLocalAlbumKeys: Set<String> = emptySet(),
-    val downloadAlbums: List<DesktopDownloadAlbum> = emptyList(),
+    @SerialName("downloadAlbums") val customAlbums: List<DesktopCustomAlbum> = emptyList(),
 ) {
-    fun completedDownloadTracks(): Map<CatalogId, DesktopLibraryTrack> {
+    fun folderAlbumTracks(): Map<CatalogId, DesktopLibraryTrack> {
+        if (folders.isEmpty()) return emptyMap()
+        val roots = folders.map { Path.of(it).normalize() }
+        return tracks.asSequence().filter { track ->
+            val path = Path.of(track.filePath).normalize()
+            roots.any(path::startsWith)
+        }.associateBy { track -> track.downloadedFrom?.catalogId() ?: CatalogId(LOCAL_MUSIC_PROVIDER, track.id) }
+    }
+
+    fun customAlbumTracks() = completedDownloadTracks() + folderAlbumTracks()
+
+    private fun completedDownloadTracks(): Map<CatalogId, DesktopLibraryTrack> {
         val completed = downloads.asSequence().filter { it.status == DesktopDownloadStatus.COMPLETE }
             .map { it.track.catalogId() }.toSet()
         return tracks.mapNotNull { track ->
@@ -193,25 +205,32 @@ internal class DesktopMediaLibrary(
         }
     }
 
-    suspend fun saveDownloadAlbum(id: String?, title: String, songs: List<CatalogId>): String? = withContext(Dispatchers.IO) {
+    suspend fun saveCustomAlbum(id: String?, title: String, songs: List<CatalogId>): String? = withContext(Dispatchers.IO) {
         if (title.isBlank() || songs.isEmpty()) return@withContext null
-        val album = DesktopDownloadAlbum(id ?: UUID.randomUUID().toString(), title.trim(), songs.distinct())
+        val album = DesktopCustomAlbum(id ?: UUID.randomUUID().toString(), title.trim(), songs.distinct())
         var saved = false
         updateIndex { index ->
-            val available = index.completedDownloadTracks()
-            if (album.songs.any { available[it]?.let { track -> File(track.filePath).isFile } != true }) return@updateIndex index
-            val albums = if (id == null) index.downloadAlbums + album else {
-                if (index.downloadAlbums.none { it.id == id }) return@updateIndex index
-                index.downloadAlbums.map { if (it.id == id) album else it }
+            val previous = index.customAlbums.firstOrNull { it.id == id }
+            if (id != null && previous == null) return@updateIndex index
+            val available = index.folderAlbumTracks()
+            val existingSongs = previous?.songs.orEmpty().toSet()
+            val additionsAvailable = album.songs.filterNot { it in existingSongs }.all { song ->
+                val path = available[song]?.filePath ?: return@all false
+                val file = File(path)
+                file.isFile && file.canRead()
             }
+            if (!additionsAvailable) return@updateIndex index
+
             saved = true
-            index.copy(downloadAlbums = albums)
+            index.copy(customAlbums = if (previous == null) index.customAlbums + album else {
+                index.customAlbums.map { if (it.id == id) album else it }
+            })
         }
         album.id.takeIf { saved }
     }
 
-    suspend fun deleteDownloadAlbum(id: String) = withContext(Dispatchers.IO) {
-        updateIndex { index -> index.copy(downloadAlbums = index.downloadAlbums.filterNot { it.id == id }) }
+    suspend fun deleteCustomAlbum(id: String) = withContext(Dispatchers.IO) {
+        updateIndex { index -> index.copy(customAlbums = index.customAlbums.filterNot { it.id == id }) }
     }
 
     fun addFolder(folder: File) = scope.launch {

@@ -160,7 +160,6 @@ import com.convx.music.catalog.presentation.CatalogSharedTransitionPage
 import com.convx.music.catalog.presentation.sharedCatalogArtwork
 import com.convx.music.catalog.presentation.sharedCatalogTitle
 import com.convx.music.playback.presentation.PlaybackPlayerMorph
-import com.convx.music.ui.ios.foundation.IosTheme
 import com.convx.music.ui.ios.foundation.ProvideIosTheme
 import com.convx.music.ui.ios.foundation.lightIosColors
 import com.convx.music.ui.ios.foundation.darkIosColors
@@ -325,12 +324,15 @@ private fun DesktopWorkspace(
     val localScope = preferences.localMode || destination == DesktopDestination.LOCAL_MUSIC ||
         destination == DesktopDestination.DOWNLOADS || (!signedIn && destination in setOf(
             DesktopDestination.SONGS, DesktopDestination.LIKED, DesktopDestination.PLAYLISTS, DesktopDestination.LIBRARY,
+            DesktopDestination.ARTISTS,
         ))
+    val customAlbumVisible = destination == DesktopDestination.ALBUMS && catalogState.currentEntry == null &&
+        localPage.route is DesktopLocalRoute.CustomAlbum
+    val showLocalPage = localScope || customAlbumVisible
     var history by remember { mutableStateOf(emptyList<DesktopDestination>()) }
     var forwardStack by remember { mutableStateOf(emptyList<DesktopDestination>()) }
     val query = searchState.query
     var pendingLocalPlaylist by remember { mutableStateOf<String?>(null) }
-    var pendingDownloadAlbum by remember { mutableStateOf<String?>(null) }
     var localTrackToAdd by remember { mutableStateOf<DesktopLocalSong?>(null) }
     var showSignIn by remember { mutableStateOf(false) }
     var sidePanel by remember { mutableStateOf(DesktopSidePanel.NONE) }
@@ -351,7 +353,7 @@ private fun DesktopWorkspace(
         destination = next
     }
     fun back() {
-        if (localScope && localPage.canGoBack) localPages.goBack()
+        if (showLocalPage && localPage.canGoBack) localPages.goBack()
         else if (catalogState.canGoBack && destination != DesktopDestination.SETTINGS) catalog.goBack()
         else if (history.isNotEmpty()) {
             val previous = history.last()
@@ -398,9 +400,9 @@ private fun DesktopWorkspace(
         }
     }
     LaunchedEffect(destination, signedIn, preferences.localMode) {
+        if (!localScope && destination == DesktopDestination.ALBUMS) localPages.show(destination)
         reload()
         pendingLocalPlaylist?.let { localPages.openPlaylist(it); pendingLocalPlaylist = null }
-        pendingDownloadAlbum?.let { localPages.openDownloadAlbum(it); pendingDownloadAlbum = null }
     }
     LaunchedEffect(preferences.localMode) { search.setOnline(!preferences.localMode) }
     LaunchedEffect(preferences.localMode) { if (preferences.localMode) downloads.pauseAll() }
@@ -512,14 +514,9 @@ private fun DesktopWorkspace(
                          },
                         contentInset = 64.dp,
                         modifier = Modifier.fillMaxSize(),
-                        localPages = if (localScope) localPages else null,
-                        downloadAlbumShelf = if (page.destination == DesktopDestination.ALBUMS && page.catalog.currentEntry == null &&
-                            mediaState.index.downloadAlbums.isNotEmpty()
-                        ) {
-                            { DownloadAlbumShelf(mediaState.index) { id ->
-                                pendingDownloadAlbum = id
-                                navigate(DesktopDestination.DOWNLOADS)
-                            } }
+                        localPages = if (localScope || (customAlbumVisible && page.destination == DesktopDestination.ALBUMS)) localPages else null,
+                        customAlbumShelf = if (page.destination == DesktopDestination.ALBUMS && page.catalog.currentEntry == null) {
+                            { CustomAlbumShelf(mediaState.index, localPages) }
                         } else null,
                         search = search,
                         playlists = playlists,
@@ -545,7 +542,7 @@ private fun DesktopWorkspace(
                         if (localScope) localPages.show(DesktopDestination.SEARCH, submitted)
                         else catalog.search(submitted, immediately = true)
                     },
-                    canGoBack = (localScope && localPage.canGoBack) || catalogState.canGoBack || history.isNotEmpty(),
+                    canGoBack = (showLocalPage && localPage.canGoBack) || catalogState.canGoBack || history.isNotEmpty(),
                     onBack = ::back, canGoForward = forwardStack.isNotEmpty(), onForward = ::forward,
                     onReload = ::reload, backdrop = backdrop,
                     onCloseWindow = onCloseWindow, onMinimizeWindow = onMinimizeWindow, onZoomWindow = onZoomWindow)
@@ -1084,7 +1081,7 @@ private fun DesktopPage(
     contentInset: Dp,
     modifier: Modifier = Modifier,
     localPages: DesktopLocalLibraryStateHolder? = null,
-    downloadAlbumShelf: (@Composable () -> Unit)? = null,
+    customAlbumShelf: (@Composable () -> Unit)? = null,
 ) {
     if (destination == DesktopDestination.SETTINGS) {
         DesktopSettingsPage(koinInject(), koinInject(), koinInject(), onSignInRequested, modifier.padding(top = contentInset))
@@ -1107,7 +1104,7 @@ private fun DesktopPage(
         onHomeFilterSelected = onHomeFilterSelected, onLoadMore = onLoadMore, onRetry = onRetry,
         onSignIn = onSignInRequested, onSetSaved = onSetTrackSaved, onAddToPlaylist = onAddTrackToPlaylist,
         modifier = Modifier.fillMaxSize(), showPageHeader = !searchRoot, topInset = if (searchRoot) 0.dp else contentInset,
-        downloadAlbumShelf = downloadAlbumShelf,
+        customAlbumShelf = customAlbumShelf,
     )
     }
     if (searchRoot) DesktopSearchPage(search, catalogState.searchFilter, onSearchSubmit, onSearchFilterSelected,
@@ -1616,7 +1613,7 @@ internal fun DesktopGlyph(kind: DesktopGlyphKind, color: Color, size: Dp, select
         size = size,
         weight = SfWeight.Bold,
         mode = SfRenderingMode.Monochrome,
-        tint = color,
+        tint = desktopAccentForeground(color),
         contentDescription = null,
     )
 }
@@ -1634,13 +1631,10 @@ internal fun Text(
     overflow: TextOverflow = TextOverflow.Clip,
     textAlign: androidx.compose.ui.text.style.TextAlign? = null,
 ) {
-    val textColor = if (color == Color(0xFFFA233B)) {
-        if (IosTheme.colors.isDark) Color(0xFF7EA4E0) else Color(0xFF193B73)
-    } else color
     ComposeText(
         text = text,
         modifier = modifier,
-        style = TextStyle(fontFamily = DesktopWebFont, color = textColor, fontSize = fontSize, fontWeight = fontWeight, letterSpacing = letterSpacing, lineHeight = lineHeight, textAlign = textAlign ?: androidx.compose.ui.text.style.TextAlign.Unspecified),
+        style = TextStyle(fontFamily = DesktopWebFont, color = desktopAccentForeground(color), fontSize = fontSize, fontWeight = fontWeight, letterSpacing = letterSpacing, lineHeight = lineHeight, textAlign = textAlign ?: androidx.compose.ui.text.style.TextAlign.Unspecified),
         maxLines = maxLines,
         overflow = overflow,
     )

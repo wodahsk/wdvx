@@ -19,35 +19,46 @@ class DesktopMediaLibraryTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun downloadAlbumsUpgradeAnExistingIndexAndOnlyReferenceCompletedFiles() = runBlocking {
+    fun customAlbumsUseRegisteredFoldersAndKeepExistingDownloadAlbums() = runBlocking {
         val indexFile = File(temporary.root, "index.json")
-        val audio = temporary.newFile("download.m4a")
-        val track = PlaybackRequestTrack("youtube_music", "same-id", "Downloaded", emptyList())
-        val pending = track.copy(providerId = "another-provider")
-        val downloadedTrack = DesktopLibraryTrack(audio.toURI().toString(), audio.path, track.title, downloadedFrom = track)
+        val music = temporary.newFolder("Music")
+        val audio = File(music.resolve("disc").apply { mkdir() }, "song.wav").apply { createNewFile() }
+        val outside = File(temporary.newFolder("Music backup"), "song.wav").apply { createNewFile() }
+        val download = temporary.newFile("download.m4a")
+        val track = PlaybackRequestTrack("youtube_music", "old-track", "Downloaded", emptyList())
+        val downloadedTrack = DesktopLibraryTrack(download.toURI().toString(), download.path, track.title, downloadedFrom = track)
+        val localTrack = DesktopLibraryTrack(audio.toURI().toString(), audio.path, "Song")
+        val outsideTrack = DesktopLibraryTrack(outside.toURI().toString(), outside.path, "Outside")
+        val legacy = DesktopCustomAlbum("old-album", "Old download album", listOf(track.catalogId()))
         indexFile.writeText(Json.encodeToString(DesktopMediaIndex(
-            tracks = listOf(downloadedTrack, downloadedTrack.copy(id = "pending", downloadedFrom = pending)),
-            downloads = listOf(DesktopDownload(track, audio.name, DesktopDownloadStatus.COMPLETE), DesktopDownload(pending, "pending.m4a")),
+            folders = listOf(music.path),
+            tracks = listOf(localTrack, outsideTrack, downloadedTrack),
+            downloads = listOf(DesktopDownload(track, download.name, DesktopDownloadStatus.COMPLETE)),
+            customAlbums = listOf(legacy),
         )))
+        assertContains(indexFile.readText(), "\"downloadAlbums\"")
         val artwork = File(temporary.root, "art")
         val writer = RecordingLibraryWriter()
         val library = DesktopMediaLibrary(indexFile, artwork, writer)
+        val song = localTrack.request().catalogId()
         val id = try {
-            assertNull(library.saveDownloadAlbum(null, "Offline", listOf(pending.catalogId())))
-            assertNull(library.saveDownloadAlbum(null, "  ", listOf(track.catalogId())))
-            assertNotNull(library.saveDownloadAlbum(null, " Offline ", listOf(track.catalogId(), track.catalogId())))
+            assertNull(library.saveCustomAlbum(null, "Album", listOf(outsideTrack.request().catalogId())))
+            assertNull(library.saveCustomAlbum(null, "Album", listOf(track.catalogId())))
+            assertNull(library.saveCustomAlbum(null, "  ", listOf(song)))
+            assertNotNull(library.saveCustomAlbum(null, " Offline ", listOf(song, song)))
         } finally { library.close() }
 
         val reopened = DesktopMediaLibrary(indexFile, artwork, writer)
         try {
             reopened.awaitReady()
-            assertEquals(DesktopDownloadAlbum(id, "Offline", listOf(track.catalogId())), reopened.state.value.index.downloadAlbums.single())
-            assertEquals(id, reopened.saveDownloadAlbum(id, "Renamed", listOf(track.catalogId())))
-            assertEquals("Renamed", reopened.state.value.index.downloadAlbums.single().title)
-            reopened.deleteDownloadAlbum(id)
-            assertTrue(reopened.state.value.index.downloadAlbums.isEmpty())
+            assertEquals(listOf(legacy, DesktopCustomAlbum(id, "Offline", listOf(song))), reopened.state.value.index.customAlbums)
+            assertEquals(download.path, reopened.state.value.index.customAlbumTracks()[track.catalogId()]?.filePath)
+            assertEquals(id, reopened.saveCustomAlbum(id, "Renamed", listOf(song)))
+            assertEquals("Renamed", reopened.state.value.index.customAlbums.last().title)
+            reopened.deleteCustomAlbum(id)
+            assertEquals(listOf(legacy), reopened.state.value.index.customAlbums)
             assertTrue(audio.isFile)
-            assertEquals(audio.path, reopened.state.value.index.completedDownloadTracks()[track.catalogId()]?.filePath)
+            assertTrue(download.isFile)
         } finally { reopened.close() }
     }
 

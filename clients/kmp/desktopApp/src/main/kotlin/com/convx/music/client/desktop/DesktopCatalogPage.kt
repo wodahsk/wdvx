@@ -69,7 +69,7 @@ internal fun DesktopCatalogPage(
     modifier: Modifier = Modifier,
     showPageHeader: Boolean = true,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
-    downloadAlbumShelf: (@Composable () -> Unit)? = null,
+    customAlbumShelf: (@Composable () -> Unit)? = null,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -151,7 +151,7 @@ internal fun DesktopCatalogPage(
                     CatalogActionButton("Sign in", onSignIn)
                 }
             }
-            if (downloadAlbumShelf != null) item(key = "download-albums") { downloadAlbumShelf() }
+            if (customAlbumShelf != null) item(key = "custom-albums") { customAlbumShelf() }
             if (state.isLoading && state.sections.isEmpty()) item(key = "loading") { DesktopPageSkeleton() }
             if (!accountRequired) state.message?.let { message -> item(key = "error") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

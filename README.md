@@ -2,10 +2,10 @@
   <img src="assets/wdvx-banner.svg" width="1000" alt="wdvx — Sua música, no seu ritmo">
   <h1>wdvx</h1>
   <p><strong>Reprodutor de música para Linux e Windows, baseado no Convx.</strong></p>
-  <p><a href="clients/kmp/desktopApp/README.md">Guia do desktop</a> · <a href="LICENSE">GPL-3.0</a> · <a href="NOTICE">Créditos e avisos</a></p>
+  <p><a href="https://github.com/wodahsk/wdvx/releases/latest">Baixar wdvx</a> · <a href="clients/kmp/desktopApp/README.md">Guia do desktop</a> · <a href="LICENSE">GPL-3.0</a> · <a href="NOTICE">Créditos e avisos</a></p>
 </div>
 
-O wdvx mantém a interface do Convx para PC e inclui biblioteca local, busca, reprodução sem conta e álbuns personalizados para ouvir músicas baixadas offline. Em **Downloads → New album**, dê um nome ao álbum, escolha as músicas e clique em **Save**.
+O wdvx mantém a interface do Convx para PC e inclui biblioteca local, busca e reprodução sem conta. Em **Library → Albums → New album**, crie álbuns com faixas das pastas adicionadas em **Local Music**. **Library → Artists** mostra os artistas das músicas disponíveis no computador.
 
 ## Convx original (Android)
 

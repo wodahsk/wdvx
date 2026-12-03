@@ -96,6 +96,7 @@ compose.desktop {
         mainClass = "com.convx.music.client.desktop.MainKt"
         nativeDistributions {
             packageName = "wdvx"
+            packageVersion = "0.1.0"
             linux { iconFile.set(rootProject.file("../../app_icons/wdvx.png")) }
             windows { iconFile.set(rootProject.file("../../app_icons/wdvx.ico")) }
         }

@@ -6,13 +6,15 @@ Arraste a janela pelo nome **wdvx** na barra lateral ou por uma área vazia da b
 
 Sem conta do YouTube, use a estrela das músicas e dos álbuns para guardá-los no PC. As músicas aparecem em **Favourite Songs** e os álbuns em **Albums**. Em **All Playlists**, clique em **New playlist**; pelo menu de uma música, **Add to Playlist** também permite criar uma lista e adicionar a faixa de uma vez. Esses itens ficam no PC; reproduzir faixas do catálogo ainda requer internet, salvo quando baixadas.
 
-### Álbuns de músicas baixadas
+### Álbuns das pastas de música
 
-1. Depois de baixar músicas, abra **Downloads → New album**.
-2. Dê um nome ao álbum, selecione as faixas e clique em **Save**.
-3. Abra o álbum na seção **Download albums**, em **Downloads** ou **Albums**, e clique em **Play** para ouvir offline.
+1. Em **Local Music**, clique em **Add music folder** e selecione uma pasta com músicas.
+2. Em **Library → Albums**, clique em **New album**, selecione as faixas da pasta e salve.
+3. Abra o álbum em **My albums** e clique em **Play** para ouvir offline.
 
-Use **Edit album** para mudar o nome ou as faixas. **Delete album** remove só o álbum; os arquivos ficam nos downloads. Os álbuns ficam neste computador e não exigem conta. O wdvx usa as mesmas pastas de dados e downloads da versão anterior para manter a biblioteca existente.
+Use **Edit album** para mudar o nome ou as faixas. **Delete album** remove só o álbum; os arquivos ficam no computador. Álbuns criados na versão anterior continuam disponíveis em **My albums**.
+
+Em **Library → Artists**, você pode ver os artistas das músicas locais e baixadas sem entrar em uma conta. A lista acompanha as faixas que você baixa ou importa pelo aplicativo. Se copiar arquivos para uma pasta já adicionada, use **Local Music → Rescan** para indexá-los.
 
 ### Conversor de áudio
 
@@ -39,10 +41,10 @@ No Windows, use `.\gradlew.bat` no lugar de `./gradlew`. Os JARs ficam em `clien
 
 ## Empacotar
 
-Na plataforma de destino, use o `jpackage` do JDK 21. Copie o JAR da plataforma para `entrada/wdvx.jar` e extraia um JRE 21 completo da mesma plataforma para `jre/`. O wdvx usa o executável Java do JRE para abrir o navegador de login em um processo separado.
+Na plataforma de destino, use o `jpackage` do JDK 21. Copie o JAR da plataforma para `entrada/wdvx.jar` e extraia um JRE 21 completo da mesma plataforma para `jre/`. Use o `packageVersion` do Gradle em `--app-version`. O wdvx usa o executável Java do JRE para abrir o navegador de login em um processo separado.
 
 ```sh
-jpackage --type app-image --name wdvx --input entrada --main-jar wdvx.jar --runtime-image jre --icon app_icons/wdvx.png
+jpackage --type app-image --name wdvx --app-version X.Y.Z --input entrada --main-jar wdvx.jar --runtime-image jre --icon app_icons/wdvx.png
 ```
 
 No Windows, use `--icon app_icons/wdvx.ico`. O pacote portátil inclui o Java. Abra `wdvx.exe` no Windows ou `bin/wdvx` no Linux. No Linux, salvar o login exige `secret-tool` com um serviço de segredos ativo na sessão.

@@ -2,7 +2,8 @@ wdvx is the desktop edition derived from Convx
 (https://github.com/cosmictaserdev-creator/Convx), by Aryan (Cosmic Taser) and
 contributors. The desktop changes and wdvx artwork are licensed under
 the GNU General Public License v3.0; see LICENSE. This edition was modified
-on 2026-12-03 to add download albums and the wdvx desktop branding.
+on 2026-12-03 to add custom local albums, offline artist browsing, and the
+wdvx desktop branding.
 
 Convx bundles source vendored from third-party open-source projects.
 

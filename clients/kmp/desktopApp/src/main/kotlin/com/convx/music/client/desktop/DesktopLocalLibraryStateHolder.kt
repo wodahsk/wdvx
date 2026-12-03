@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.*
 internal sealed interface DesktopLocalRoute {
     data class Collection(val destination: DesktopDestination) : DesktopLocalRoute
     data class Album(val key: String) : DesktopLocalRoute
-    data class DownloadAlbum(val id: String) : DesktopLocalRoute
+    data class CustomAlbum(val id: String) : DesktopLocalRoute
     data class Artist(val name: String) : DesktopLocalRoute
     data class Playlist(val id: String) : DesktopLocalRoute
     data class Folder(val path: String) : DesktopLocalRoute
@@ -42,7 +42,7 @@ internal data class DesktopLocalLibraryPage(
     val playlists: List<PlaylistSummary> = emptyList(),
     val media: DesktopMediaLibraryState = DesktopMediaLibraryState(),
     val message: String? = null,
-    val downloadAlbum: DesktopDownloadAlbum? = null,
+    val customAlbum: DesktopCustomAlbum? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -75,7 +75,10 @@ internal class DesktopLocalLibraryStateHolder(
 
     fun search(value: String) { query.value = value }
     fun openAlbum(key: String) = open(DesktopLocalRoute.Album(key))
-    fun openDownloadAlbum(id: String) = open(DesktopLocalRoute.DownloadAlbum(id))
+    fun openCustomAlbum(id: String) {
+        show(DesktopDestination.ALBUMS)
+        open(DesktopLocalRoute.CustomAlbum(id))
+    }
     fun openArtist(name: String) = open(DesktopLocalRoute.Artist(name))
     fun openPlaylist(id: String) = open(DesktopLocalRoute.Playlist(id))
     fun openFolder(path: String) = open(DesktopLocalRoute.Folder(path))
@@ -103,17 +106,17 @@ internal class DesktopLocalLibraryStateHolder(
         if (removed) show(DesktopDestination.PLAYLISTS)
         removed
     }
-    suspend fun saveDownloadAlbum(id: String?, title: String, songs: List<CatalogId>): Boolean {
-        val saved = media.saveDownloadAlbum(id, title, songs) ?: return false
-        if (id == null) openDownloadAlbum(saved)
+    suspend fun saveCustomAlbum(id: String?, title: String, songs: List<CatalogId>): Boolean {
+        val saved = media.saveCustomAlbum(id, title, songs) ?: return false
+        if (id == null) openCustomAlbum(saved)
         return true
     }
 
-    fun deleteDownloadAlbum(id: String) = scope.launch {
+    fun deleteCustomAlbum(id: String) = scope.launch {
         try {
-            media.deleteDownloadAlbum(id)
+            media.deleteCustomAlbum(id)
             message.value = null
-            if (navigation.value.route == DesktopLocalRoute.DownloadAlbum(id)) goBack()
+            if (navigation.value.route == DesktopLocalRoute.CustomAlbum(id)) goBack()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -152,14 +155,14 @@ internal class DesktopLocalLibraryStateHolder(
     private fun buildPage(media: DesktopMediaLibraryState, nav: LocalNavigation, query: String, playlists: List<PlaylistSummary>, entries: List<PlaylistTrack>, error: String?): DesktopLocalLibraryPage {
         val all = media.index.tracks
         val collection = (nav.route as? DesktopLocalRoute.Collection)?.destination
-        val downloadAlbum = (nav.route as? DesktopLocalRoute.DownloadAlbum)?.let { route ->
-            media.index.downloadAlbums.firstOrNull { it.id == route.id }
+        val customAlbum = (nav.route as? DesktopLocalRoute.CustomAlbum)?.let { route ->
+            media.index.customAlbums.firstOrNull { it.id == route.id }
         }
         val rootSongs = when (val route = nav.route) {
             is DesktopLocalRoute.Album -> all.filter { albumKey(it) == route.key }
-            is DesktopLocalRoute.DownloadAlbum -> {
-                val downloads = media.index.completedDownloadTracks()
-                downloadAlbum?.songs.orEmpty().mapNotNull(downloads::get)
+            is DesktopLocalRoute.CustomAlbum -> {
+                val tracks = media.index.customAlbumTracks()
+                customAlbum?.songs.orEmpty().mapNotNull(tracks::get)
             }
             is DesktopLocalRoute.Artist -> all.filter { route.name in it.artists }
             is DesktopLocalRoute.Playlist -> emptyList()
@@ -202,14 +205,14 @@ internal class DesktopLocalLibraryStateHolder(
             .sortedWith(compareByDescending<DesktopLocalGroup> { it.favorite }.thenBy { it.title.lowercase() })
         val title = when (val route = nav.route) {
             is DesktopLocalRoute.Album -> all.firstOrNull { albumKey(it) == route.key }?.album ?: "Album"
-            is DesktopLocalRoute.DownloadAlbum -> downloadAlbum?.title ?: "Download album"
+            is DesktopLocalRoute.CustomAlbum -> customAlbum?.title ?: "Album"
             is DesktopLocalRoute.Artist -> route.name
             is DesktopLocalRoute.Playlist -> playlists.firstOrNull { it.id == route.id }?.name ?: "Playlist"
             is DesktopLocalRoute.Folder -> java.io.File(route.path).name.ifBlank { route.path }
             is DesktopLocalRoute.Collection -> if (route.destination == DesktopDestination.HOME) "Your Music" else route.destination.title
         }
         return DesktopLocalLibraryPage(nav.route, title, nav.history.isNotEmpty(), query, filtered, groups,
-            playlists.filter { query.isBlank() || it.name.contains(query, true) }, media, error, downloadAlbum)
+            playlists.filter { query.isBlank() || it.name.contains(query, true) }, media, error, customAlbum)
     }
 
     companion object {

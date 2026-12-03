@@ -1,6 +1,7 @@
 package com.convx.music.client.desktop
 
 import com.convx.music.library.*
+import com.convx.music.playback.PlaybackRequestTrack
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.junit.Rule
@@ -13,19 +14,20 @@ import kotlin.test.*
 class DesktopLocalNavigationTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    private val playlists = Proxy.newProxyInstance(PlaylistRepository::class.java.classLoader, arrayOf(PlaylistRepository::class.java)) { _, method, _ ->
+        when (method.name) {
+            "observePlaylists" -> flowOf(emptyList<PlaylistSummary>())
+            "observePlaylistTracks" -> flowOf(emptyList<PlaylistTrack>())
+            else -> error("Unexpected playlist operation: ${method.name}")
+        }
+    } as PlaylistRepository
+
     @Test fun previousOnlineSearchCannotHideSongsWhenOpeningLocalMusic() = runBlocking {
         val writer = RecordingLibraryWriter()
         val media = DesktopMediaLibrary(File(temporary.root, "index.json"), File(temporary.root, "art"), writer)
         media.awaitReady()
         media.updateIndex { it.copy(tracks = listOf(DesktopLibraryTrack("local:first", "first.wav", "My local song"),
             DesktopLibraryTrack("local:second", "second.wav", "Another song"))) }
-        val playlists = Proxy.newProxyInstance(PlaylistRepository::class.java.classLoader, arrayOf(PlaylistRepository::class.java)) { _, method, _ ->
-            when (method.name) {
-                "observePlaylists" -> flowOf(emptyList<PlaylistSummary>())
-                "observePlaylistTracks" -> flowOf(emptyList<PlaylistTrack>())
-                else -> error("Unexpected playlist operation: ${method.name}")
-            }
-        } as PlaylistRepository
         val holder = DesktopLocalLibraryStateHolder(media, playlists, writer, Dispatchers.Default)
         try {
             holder.show(DesktopDestination.LOCAL_MUSIC, "an unrelated online artist")
@@ -37,6 +39,27 @@ class DesktopLocalNavigationTest {
             holder.show(DesktopDestination.ALBUMS, "Another")
             withTimeout(5_000) { holder.state.first { it.title == "Albums" && it.query.isEmpty() } }
             Unit
+        } finally { holder.close(); media.close() }
+    }
+
+    @Test fun artistsUpdateWhileTheLibraryIsOpen() = runBlocking {
+        val writer = RecordingLibraryWriter()
+        val media = DesktopMediaLibrary(File(temporary.root, "index.json"), File(temporary.root, "art"), writer)
+        val holder = DesktopLocalLibraryStateHolder(media, playlists, writer, Dispatchers.Default)
+        try {
+            val local = DesktopLibraryTrack("first", "first.wav", "Local song", listOf("Local artist"))
+            media.updateIndex { it.copy(tracks = listOf(local)) }
+            holder.show(DesktopDestination.ARTISTS)
+            withTimeout(5_000) { holder.state.first { it.groups.map { group -> group.title } == listOf("Local artist") } }
+
+            val download = PlaybackRequestTrack("youtube_music", "second", "Downloaded song", listOf("New artist"))
+            media.updateIndex { index -> index.copy(tracks = index.tracks + DesktopLibraryTrack(
+                "second", "second.m4a", download.title, download.artists, downloadedFrom = download,
+            )) }
+            val updated = withTimeout(5_000) { holder.state.first { it.groups.size == 2 } }
+            assertEquals(listOf("Local artist", "New artist"), updated.groups.map { it.title })
+            holder.openArtist("New artist")
+            assertEquals(download, withTimeout(5_000) { holder.state.first { it.title == "New artist" } }.songs.single().track)
         } finally { holder.close(); media.close() }
     }
 }

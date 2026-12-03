@@ -63,7 +63,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
     var deletingPlaylist by remember { mutableStateOf(false) }
     var deletingDownload by remember { mutableStateOf<DesktopDownload?>(null) }
     var editingAlbum by remember(page.route) { mutableStateOf(false) }
-    var deletingAlbum by remember { mutableStateOf<DesktopDownloadAlbum?>(null) }
+    var deletingAlbum by remember { mutableStateOf<DesktopCustomAlbum?>(null) }
     val playlistId = (page.route as? DesktopLocalRoute.Playlist)?.id
     fun play(index: Int, shuffle: Boolean = false) {
         val songs = page.songs.map { it.track }
@@ -121,7 +121,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                              MediaButton("Rename") { playlistName = page.title; renaming = true }
                              MediaButton("Delete") { deletingPlaylist = true }
                          }
-                         page.downloadAlbum?.let { album ->
+                         page.customAlbum?.let { album ->
                              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                  MediaButton("Edit album") { editingAlbum = true }
                                  MediaButton("Delete album") { deletingAlbum = album }
@@ -160,14 +160,6 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                     val folder = page.media.index.downloadDirectory ?: File(System.getProperty("user.home"), "Music/Convx/Downloads").path
                      Text(folder, color = palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                  } }
-                item(key = "download-album-actions") {
-                    MediaButton("New album", enabled = page.media.index.downloads.any { it.status == DesktopDownloadStatus.COMPLETE }) {
-                        editingAlbum = true
-                    }
-                }
-                if (page.media.index.downloadAlbums.isNotEmpty()) item(key = "download-albums") {
-                    DownloadAlbumShelf(page.media.index, onOpen = holder::openDownloadAlbum)
-                }
                  if (page.media.index.downloads.isEmpty()) item(key = "empty-downloads") {
                      Text("Choose Download from a song's menu to listen offline.", color = palette.muted, fontSize = 15.sp)
                 }
@@ -194,9 +186,8 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                 } }
                 if (tracks.isEmpty()) item(key = "empty-home") { EmptyMusicLibrary(media) }
             } else if (collection in listOf(DesktopDestination.ALBUMS, DesktopDestination.ARTISTS)) {
-                val downloadAlbums = page.media.index.downloadAlbums.filter { it.title.contains(page.query, ignoreCase = true) }
-                if (collection == DesktopDestination.ALBUMS && downloadAlbums.isNotEmpty()) item(key = "download-albums") {
-                    DownloadAlbumShelf(page.media.index, downloadAlbums, holder::openDownloadAlbum)
+                if (collection == DesktopDestination.ALBUMS) item(key = "custom-albums") {
+                    CustomAlbumShelf(page.media.index, holder, page.query)
                 }
                 item(key = "groups") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -207,7 +198,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                         } }
                     }
                 }
-                if (page.groups.isEmpty() && (collection != DesktopDestination.ALBUMS || downloadAlbums.isEmpty())) {
+                if (page.groups.isEmpty() && (collection != DesktopDestination.ALBUMS || page.media.index.customAlbums.isEmpty())) {
                     item(key = "empty-groups") { EmptyMusicLibrary(media) }
                 }
             } else if (collection == DesktopDestination.PLAYLISTS) {
@@ -220,7 +211,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
             } else {
                 if (page.songs.isEmpty()) item(key = "empty-songs") {
                       when {
-                          page.route is DesktopLocalRoute.DownloadAlbum -> Text("No downloads are available in this album.", color = palette.muted, fontSize = 14.sp)
+                          page.route is DesktopLocalRoute.CustomAlbum -> Text("No songs in this album are currently available.", color = palette.muted, fontSize = 14.sp)
                           detail -> Text("No songs here yet. Use Add to Playlist from a song's menu.", color = palette.muted, fontSize = 14.sp)
                          collection == DesktopDestination.LIKED -> Text("No favourite songs yet. Use the star next to a song.", color = palette.muted, fontSize = 15.sp)
                          else -> EmptyMusicLibrary(media)
@@ -247,15 +238,14 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
             onSelect = { holder.addToPlaylist(it, song) },
             onCreate = { holder.createPlaylistAndAdd(it, song) })
     }
-    if (editingAlbum) {
-        val album = page.downloadAlbum
-        EditDownloadAlbumDialog(album, page.media.index, onDismiss = { editingAlbum = false }) { title, songs ->
-            holder.saveDownloadAlbum(album?.id, title, songs)
+    page.customAlbum?.takeIf { editingAlbum }?.let { album ->
+        EditCustomAlbumDialog(album, page.media.index, onDismiss = { editingAlbum = false }) { title, songs ->
+            holder.saveCustomAlbum(album.id, title, songs)
         }
     }
     deletingAlbum?.let { album ->
-        MediaConfirmDialog("Delete ${album.title}?", "This removes the album. Your downloaded songs stay on disk.", { deletingAlbum = null }) {
-            holder.deleteDownloadAlbum(album.id)
+        MediaConfirmDialog("Delete ${album.title}?", "This removes the album. Your music files stay on disk.", { deletingAlbum = null }) {
+            holder.deleteCustomAlbum(album.id)
             deletingAlbum = null
         }
     }
@@ -270,51 +260,69 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
 private data class DesktopLocalNow(val id: CatalogId? = null, val playing: Boolean = false)
 
 @Composable
-internal fun DownloadAlbumShelf(
+internal fun CustomAlbumShelf(
     index: DesktopMediaIndex,
-    albums: List<DesktopDownloadAlbum> = index.downloadAlbums,
-    onOpen: (String) -> Unit,
+    holder: DesktopLocalLibraryStateHolder,
+    query: String = "",
 ) {
-    val completed = remember(index.tracks, index.downloads) { index.completedDownloadTracks() }
+    var creating by remember { mutableStateOf(false) }
+    val albums = index.customAlbums.filter { it.title.contains(query, ignoreCase = true) }
     Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Download albums", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            itemsIndexed(albums, key = { _, album -> album.id }) { _, album ->
-                val tracks = album.songs.mapNotNull(completed::get)
-                LocalArtworkCard(album.title, "${tracks.size} songs", tracks.firstNotNullOfOrNull { it.artworkPath }) {
-                    onOpen(album.id)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("My albums", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            MediaButton("New album") { creating = true }
+        }
+        if (albums.isNotEmpty()) {
+            val available = remember(index.folders, index.tracks, index.downloads) { index.customAlbumTracks() }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                itemsIndexed(albums, key = { _, album -> album.id }) { _, album ->
+                    val tracks = album.songs.mapNotNull(available::get)
+                    LocalArtworkCard(album.title, "${tracks.size} songs", tracks.firstNotNullOfOrNull { it.artworkPath }) {
+                        holder.openCustomAlbum(album.id)
+                    }
                 }
             }
         }
     }
+    if (creating) EditCustomAlbumDialog(null, index, onDismiss = { creating = false }) { title, songs ->
+        holder.saveCustomAlbum(null, title, songs)
+    }
 }
 
 @Composable
-private fun EditDownloadAlbumDialog(
-    album: DesktopDownloadAlbum?,
+private fun EditCustomAlbumDialog(
+    album: DesktopCustomAlbum?,
     index: DesktopMediaIndex,
     onDismiss: () -> Unit,
     onSave: suspend (String, List<CatalogId>) -> Boolean,
 ) {
     val palette = desktopPalette()
     val scope = rememberCoroutineScope()
-    val completed = remember(index.tracks, index.downloads) { index.completedDownloadTracks() }
+    val options = remember(index.folders, index.tracks, index.downloads, album) {
+        val folders = index.folderAlbumTracks()
+        val previous = album?.songs.orEmpty().toSet()
+        val existing = if (previous.isEmpty()) emptyMap() else index.customAlbumTracks().filterKeys { it in previous }
+        (folders + existing).entries.toList()
+    }
     var title by remember { mutableStateOf(album?.title.orEmpty()) }
     var selected by remember { mutableStateOf(album?.songs.orEmpty().toSet()) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    val songs = selected.filter { it in completed }
     Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
             Modifier.width(440.dp).heightIn(max = 500.dp).background(palette.surface, RoundedCornerShape(18.dp)).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(if (album == null) "New download album" else "Edit album", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text(if (album == null) "New album" else "Edit album", fontSize = 21.sp, fontWeight = FontWeight.Bold)
             NucleusTextField(title, { title = it }, singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Album name") })
-            Text(if (completed.isEmpty()) "Download a song first." else "Select downloaded songs", color = palette.muted, fontSize = 13.sp)
+            Text(
+                if (options.isEmpty()) "Add and scan a music folder in Local Music first." else "Select songs from your music folders",
+                color = palette.muted,
+                fontSize = 13.sp,
+            )
             LazyColumn(Modifier.weight(1f, fill = false)) {
-                itemsIndexed(completed.entries.toList(), key = { _, item -> item.key }) { _, (id, track) ->
+                itemsIndexed(options, key = { _, item -> item.key }) { _, (id, track) ->
                     val checked = id in selected
                     Row(
                         Modifier.fillMaxWidth().toggleable(checked, enabled = !saving, role = Role.Checkbox) {
@@ -331,16 +339,16 @@ private fun EditDownloadAlbumDialog(
                     }
                 }
             }
-            if (failed) Text("Couldn't save the album. Check that the selected downloads are available and try again.", color = palette.muted, fontSize = 13.sp)
+            if (failed) Text("Couldn't save the album. Check that the selected files are available in Local Music.", color = palette.muted, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MediaButton("Cancel", enabled = !saving, onClick = onDismiss)
-                MediaButton("Save", enabled = title.isNotBlank() && songs.isNotEmpty() && !saving, filled = true) {
+                MediaButton("Save", enabled = title.isNotBlank() && selected.isNotEmpty() && !saving, filled = true) {
                     if (!saving) {
                         saving = true
                         failed = false
                         scope.launch {
                             try {
-                                if (onSave(title, songs)) onDismiss() else failed = true
+                                if (onSave(title, selected.toList())) onDismiss() else failed = true
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
