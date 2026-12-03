@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320">
-  <title>wdvx — Sua música, no seu ritmo</title>
+  <title>wdvx — Your music, your rhythm</title>
   <defs>
     <linearGradient id="background" x2="1" y2="1" gradientUnits="objectBoundingBox">
       <stop stop-color="#081329"/>
@@ -22,6 +22,6 @@
   <path d="M70 94h53" stroke="#83b5f4" stroke-width="4" stroke-linecap="round"/>
   <g font-family="system-ui, sans-serif">
     <text x="64" y="188" fill="#eef5ff" font-size="100" font-weight="700">wdvx</text>
-    <text x="70" y="232" fill="#adc8ec" font-size="24">Sua música, no seu ritmo</text>
+    <text x="70" y="232" fill="#adc8ec" font-size="24">Your music, your rhythm</text>
   </g>
 </svg>

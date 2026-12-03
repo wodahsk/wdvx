@@ -1,7 +1,7 @@
 # wdvx
 
-Siga [AGENT_CONTRIBUTION_GUIDE.md](AGENT_CONTRIBUTION_GUIDE.md) para alterações no código compartilhado.
+Follow [AGENT_CONTRIBUTION_GUIDE.md](AGENT_CONTRIBUTION_GUIDE.md) when changing shared code.
 
-Depois de implementar e testar uma alteração solicitada para o wdvx, publique o código em `main` do fork `wodahsk/wdvx` e publique a release mais recente com os pacotes portáteis para Linux e Windows.
+After implementing and testing a requested change to wdvx, push it to `main` in the `wodahsk/wdvx` fork and publish the latest release with portable Linux and Windows packages. Write public documentation, GitHub metadata, and release notes in English.
 
-Use tags `v0.X.Y` durante o desenvolvimento. Aumente `X` e zere `Y` para mudanças grandes; aumente apenas `Y` para atualizações menores. Use `v1.0.0` quando o usuário declarar o aplicativo pronto. Mantenha `packageVersion` do desktop alinhado à tag, sem o `v`.
+Use `v0.X.Y` tags during development. For major changes, increment `X` and reset `Y` to zero. For minor updates, increment only `Y`. Use `v1.0.0` when the user declares the app ready. Keep the desktop `packageVersion` aligned with the tag, without the leading `v`.

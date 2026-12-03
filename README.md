@@ -1,15 +1,15 @@
 <div align="center">
-  <img src="assets/wdvx-banner.svg" width="1000" alt="wdvx — Sua música, no seu ritmo">
+  <img src="assets/wdvx-banner.svg" width="1000" alt="wdvx — Your music, your rhythm">
   <h1>wdvx</h1>
-  <p><strong>Reprodutor de música para Linux e Windows, baseado no Convx.</strong></p>
-  <p><a href="https://github.com/wodahsk/wdvx/releases/latest">Baixar wdvx</a> · <a href="clients/kmp/desktopApp/README.md">Guia do desktop</a> · <a href="LICENSE">GPL-3.0</a> · <a href="NOTICE">Créditos e avisos</a></p>
+  <p><strong>A music player for Linux and Windows, based on Convx.</strong></p>
+  <p><a href="https://github.com/wodahsk/wdvx/releases/latest">Download wdvx</a> · <a href="clients/kmp/desktopApp/README.md">Desktop guide</a> · <a href="LICENSE">GPL-3.0</a> · <a href="NOTICE">Credits and notices</a></p>
 </div>
 
-O wdvx mantém a interface do Convx para PC e inclui biblioteca local, busca e reprodução sem conta. Em **Library → Albums → New album**, crie álbuns com faixas das pastas adicionadas em **Local Music**. **Library → Artists** mostra os artistas das músicas disponíveis no computador.
+wdvx keeps the Convx desktop interface and includes a local library, music search, and playback without an account. Go to **Library → Albums → New album** to create albums from folders added in **Local Music**. **Library → Artists** shows the artists in your local library.
 
-## Convx original (Android)
+## Original Convx (Android)
 
-O código Android vem do [projeto Convx](https://github.com/cosmictaserdev-creator/Convx), criado por [Aryan (Cosmic Taser)](https://github.com/cosmictaserdev-creator). Os links de APK e suporte abaixo pertencem ao projeto original.
+The Android code comes from the [Convx project](https://github.com/cosmictaserdev-creator/Convx), created by [Aryan (Cosmic Taser)](https://github.com/cosmictaserdev-creator). The APK and support links below are for the original project.
 
 > [!WARNING]
 > **The current Stable release is outdated and not working.** Use [Nightly 2.0.4](https://github.com/cosmictaserdev-creator/Convx/releases/tag/2.0.4-nightly) from GitHub while the remaining issues are fixed. A refreshed Stable release will be published soon after they are fixed.

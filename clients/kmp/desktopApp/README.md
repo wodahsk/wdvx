@@ -1,54 +1,54 @@
-# wdvx para PC
+# wdvx for desktop
 
-Reprodutor para Linux e Windows baseado no [Convx](https://github.com/cosmictaserdev-creator/Convx). Inclui busca no catálogo do YouTube Music, biblioteca local, fila e letras. A versão desktop ainda não tem todos os recursos do Android.
+A music player for Linux and Windows, based on [Convx](https://github.com/cosmictaserdev-creator/Convx). It includes YouTube Music search, a local library, a playback queue, and lyrics. The desktop edition does not yet have all the Android features.
 
-Arraste a janela pelo nome **wdvx** na barra lateral ou por uma área vazia da barra superior.
+To move the window, drag the **wdvx** name in the sidebar or an empty area of the top bar.
 
-Sem conta do YouTube, use a estrela das músicas e dos álbuns para guardá-los no PC. As músicas aparecem em **Favourite Songs** e os álbuns em **Albums**. Em **All Playlists**, clique em **New playlist**; pelo menu de uma música, **Add to Playlist** também permite criar uma lista e adicionar a faixa de uma vez. Esses itens ficam no PC; reproduzir faixas do catálogo ainda requer internet, salvo quando baixadas.
+You can save songs and albums on this computer without a YouTube account by clicking the star. Songs appear in **Favourite Songs**, and albums appear in **Albums**. To make a playlist, choose **New playlist** in **All Playlists**. You can also use **Add to Playlist** in a song's menu to create a playlist and add the track in one step. Playing catalog tracks still requires an internet connection unless you have downloaded them.
 
-### Álbuns das pastas de música
+### Albums from your music folders
 
-1. Em **Local Music**, clique em **Add music folder** e selecione uma pasta com músicas.
-2. Em **Library → Albums**, clique em **New album**, selecione as faixas da pasta e salve.
-3. Abra o álbum em **My albums** e clique em **Play** para ouvir offline.
+1. In **Local Music**, click **Add music folder** and select a folder containing music.
+2. In **Library → Albums**, click **New album**, select tracks from your folders, and save.
+3. Open the album under **My albums** and click **Play** to listen offline.
 
-Use **Edit album** para mudar o nome ou as faixas. **Delete album** remove só o álbum; os arquivos ficam no computador. Álbuns criados na versão anterior continuam disponíveis em **My albums**.
+Use **Edit album** to change its name or tracks. **Delete album** removes the album and keeps the music files on your computer. Previously created albums remain available under **My albums**.
 
-Em **Library → Artists**, você pode ver os artistas das músicas locais e baixadas sem entrar em uma conta. A lista acompanha as faixas que você baixa ou importa pelo aplicativo. Se copiar arquivos para uma pasta já adicionada, use **Local Music → Rescan** para indexá-los.
+In **Library → Artists**, you can browse the artists from your local and downloaded tracks without signing in. The list updates as you download or import music in the app. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
 
-### Conversor de áudio
+### Audio converter
 
-Em **Settings → Audio Converter**, escolha um ou mais arquivos locais e o formato de saída (MP3, WAV, FLAC ou M4A/AAC). Ao selecionar vários arquivos, escolha uma pasta para as cópias. Nomes em uso recebem um número; a conversão funciona offline e preserva os originais.
+In **Settings → Audio Converter**, choose one or more local files and an output format (MP3, WAV, FLAC, or M4A/AAC). If you select multiple files, choose an output folder. The converter adds a number when an output filename is already in use. Conversion works offline and keeps the original files.
 
 ### Last.fm
 
-Para registrar as reproduções automaticamente sem criar uma chave, instale o [Pano Scrobbler](https://kawaiidango.github.io/pano-scrobbler/) e autorize o Last.fm nele. No wdvx, entre em **Settings → Last.fm** e clique em **Share playback with Pano**. Toque uma faixa com título e artista e habilite o wdvx na lista de aplicativos do Pano. Mantenha o Pano aberto ou em segundo plano. A autorização no Last.fm aparece como Pano Scrobbler.
+To scrobble automatically without creating a key, install [Pano Scrobbler](https://kawaiidango.github.io/pano-scrobbler/) and connect it to Last.fm. In wdvx, open **Settings → Last.fm** and click **Share playback with Pano**. Play a track with a title and artist, then enable wdvx in Pano's list of apps. Keep Pano open or running in the background. The authorization appears as Pano Scrobbler in Last.fm.
 
-O compartilhamento fica desligado por padrão e disponibiliza a faixa aos aplicativos na sessão do sistema (MPRIS no Linux, SMTC no Windows). Desconecte a integração direta antes de usar o Pano para evitar duplicatas.
+Playback sharing is off by default. When enabled, it exposes the current track to apps in your system session (MPRIS on Linux, SMTC on Windows). Disconnect the direct integration before using Pano to avoid duplicate scrobbles.
 
-Para usar o wdvx como aplicativo autorizado diretamente, informe a chave e o segredo de uma aplicação registrada no Last.fm. Chaves novas [exigem Last.fm Pro](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188). Clique em **Connect Last.fm**, aprove no navegador e volte para **Finish connection**. A conexão direta é guardada no armazenamento seguro do sistema; no Linux, isso exige `secret-tool` e um serviço de segredos ativo na sessão.
+For a direct Last.fm connection, enter the key and secret of a registered Last.fm application. New keys [require Last.fm Pro](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188). Click **Connect Last.fm**, approve access in your browser, then return and click **Finish connection**. wdvx stores the connection in your system's secure storage. On Linux, this requires `secret-tool` and an active Secret Service in your session.
 
-## Compilar
+## Build
 
-Use o JDK 21 e configure `ANDROID_HOME` com o Android SDK (plataforma 37) para os módulos compartilhados. Na raiz do repositório:
+Use JDK 21 and set `ANDROID_HOME` to the Android SDK with platform 37 installed for the shared modules. From the repository root:
 
 ```sh
 ./gradlew -p clients/kmp :desktopApp:test :desktopApp:packageUberJarForCurrentOS
 ./gradlew -p clients/kmp :desktopApp:packageUberJarForCurrentOS -PdesktopTarget=windows-x64
 ```
 
-No Windows, use `.\gradlew.bat` no lugar de `./gradlew`. Os JARs ficam em `clients/kmp/desktopApp/build/compose/jars/` e podem ser abertos com `java -jar <arquivo.jar>` na plataforma indicada no nome.
+On Windows, use `.\gradlew.bat` instead of `./gradlew`. The JARs are in `clients/kmp/desktopApp/build/compose/jars/`. Run `java -jar <file.jar>` on the platform indicated in the filename.
 
-## Empacotar
+## Package
 
-Na plataforma de destino, use o `jpackage` do JDK 21. Copie o JAR da plataforma para `entrada/wdvx.jar` e extraia um JRE 21 completo da mesma plataforma para `jre/`. Use o `packageVersion` do Gradle em `--app-version`. O wdvx usa o executável Java do JRE para abrir o navegador de login em um processo separado.
+On the target platform, use `jpackage` from JDK 21. Copy the matching JAR to `input/wdvx.jar` and extract a full JRE 21 for that platform to `jre/`. Use Gradle's `packageVersion` as `--app-version`. wdvx uses the JRE's Java executable to open the sign-in browser in a separate process.
 
 ```sh
-jpackage --type app-image --name wdvx --app-version X.Y.Z --input entrada --main-jar wdvx.jar --runtime-image jre --icon app_icons/wdvx.png
+jpackage --type app-image --name wdvx --app-version X.Y.Z --input input --main-jar wdvx.jar --runtime-image jre --icon app_icons/wdvx.png
 ```
 
-No Windows, use `--icon app_icons/wdvx.ico`. O pacote portátil inclui o Java. Abra `wdvx.exe` no Windows ou `bin/wdvx` no Linux. No Linux, salvar o login exige `secret-tool` com um serviço de segredos ativo na sessão.
+On Windows, use `--icon app_icons/wdvx.ico`. The portable package includes Java. Open `wdvx.exe` on Windows or `bin/wdvx` on Linux. On Linux, saving your sign-in requires `secret-tool` and an active Secret Service in your session.
 
-## Licença e créditos
+## License and credits
 
-O código e a identidade visual do wdvx seguem a [GPL-3.0](../../../LICENSE). Os créditos ao Convx original e os avisos de terceiros estão em [NOTICE](../../../NOTICE). Ao distribuir o pacote, inclua ambos os arquivos e disponibilize o código-fonte correspondente.
+wdvx's code and visual assets are licensed under the [GPL-3.0](../../../LICENSE). See [NOTICE](../../../NOTICE) for credits to the original Convx project and third-party notices. When distributing the package, include both files and make the corresponding source code available.
