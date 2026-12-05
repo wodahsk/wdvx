@@ -84,6 +84,9 @@ import com.convx.music.playback.presentation.LyricsStateHolder
 import com.convx.music.playback.presentation.PlaybackLyrics
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -321,13 +324,16 @@ private fun DesktopWorkspace(
     val guestFavorites = remember(mediaState.index.favoriteTracks, mediaState.index.tracks) { mediaState.index.favoriteCatalogIds() }
     var destination by remember { mutableStateOf(DesktopDestination.HOME) }
     val localScope = preferences.localMode || destination == DesktopDestination.LOCAL_MUSIC ||
-        destination == DesktopDestination.DOWNLOADS || (!signedIn && destination in setOf(
+        destination == DesktopDestination.DOWNLOADS || destination == DesktopDestination.CHARTS || (!signedIn && destination in setOf(
             DesktopDestination.SONGS, DesktopDestination.LIKED, DesktopDestination.PLAYLISTS, DesktopDestination.LIBRARY,
             DesktopDestination.ARTISTS, DesktopDestination.HISTORY,
         ))
-    val customAlbumVisible = destination == DesktopDestination.ALBUMS && catalogState.currentEntry == null &&
-        localPage.route is DesktopLocalRoute.CustomAlbum
-    val showLocalPage = localScope || customAlbumVisible
+    val localGroupVisible = catalogState.currentEntry == null && when (destination) {
+        DesktopDestination.ALBUMS -> localPage.route is DesktopLocalRoute.Album || localPage.route is DesktopLocalRoute.CustomAlbum
+        DesktopDestination.ARTISTS -> localPage.route is DesktopLocalRoute.Artist
+        else -> false
+    }
+    val showLocalPage = localScope || localGroupVisible
     var history by remember { mutableStateOf(emptyList<DesktopDestination>()) }
     var forwardStack by remember { mutableStateOf(emptyList<DesktopDestination>()) }
     val query = searchState.query
@@ -382,7 +388,6 @@ private fun DesktopWorkspace(
             DesktopDestination.SEARCH -> if (query.isBlank()) catalog.clear("Search") else catalog.search(query, immediately = true)
             DesktopDestination.EXPLORE -> catalog.loadExplore()
             DesktopDestination.RADIO -> catalog.loadRadio()
-            DesktopDestination.CHARTS -> catalog.loadCharts()
             DesktopDestination.SONGS -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.LIKED_TRACKS)
             DesktopDestination.LIKED -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.LIKED_TRACKS)
             DesktopDestination.PLAYLISTS -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.PLAYLISTS)
@@ -394,25 +399,27 @@ private fun DesktopWorkspace(
             DesktopDestination.ARTISTS -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.ARTISTS)
             DesktopDestination.HISTORY -> if (signedIn) catalog.loadLibrary(CatalogLibraryCollection.HISTORY)
             DesktopDestination.SETTINGS -> Unit
-            DesktopDestination.LOCAL_MUSIC, DesktopDestination.DOWNLOADS -> Unit
+            DesktopDestination.LOCAL_MUSIC, DesktopDestination.DOWNLOADS, DesktopDestination.CHARTS -> Unit
         }
     }
     LaunchedEffect(destination, signedIn, preferences.localMode) {
-        if (!localScope && destination == DesktopDestination.ALBUMS) localPages.show(destination)
+        if (!localScope && destination in listOf(DesktopDestination.ALBUMS, DesktopDestination.ARTISTS)) localPages.show(destination)
         reload()
         pendingLocalPlaylist?.let { localPages.openPlaylist(it); pendingLocalPlaylist = null }
     }
     LaunchedEffect(preferences.localMode) { search.setOnline(!preferences.localMode) }
     LaunchedEffect(preferences.localMode) { if (preferences.localMode) downloads.pauseAll() }
+    val listeningClock = remember(playbackController, localLibrary) { DesktopListeningClock() }
     LaunchedEffect(playbackController, localLibrary) {
         var lastPlaybackId: Long? = null
         playbackController.playbackSnapshot.collect { snapshot ->
+            listeningClock.update(snapshot, System.nanoTime() / 1_000_000L)?.let { time ->
+                withContext(NonCancellable) { localLibrary.recordListeningTime(time.id, time.millis) }
+            }
             val track = snapshot.track
             if (snapshot.isPlaying && track != null && snapshot.playbackId != lastPlaybackId) {
                 lastPlaybackId = snapshot.playbackId
-                localLibrary.recordPlayed(com.convx.music.playback.PlaybackRequestTrack(
-                    track.providerId, track.id, track.title, track.artists, snapshot.durationMs, track.artworkUrl,
-                ))
+                localLibrary.recordPlayed(track.playbackRequest(snapshot.durationMs))
             }
         }
     }
@@ -423,6 +430,9 @@ private fun DesktopWorkspace(
     SideEffect { playbackController.setCatalogTracks(tracks) }
     DisposableEffect(playbackController, catalog, accountHolder, libraryActions, playlistActions, settings) {
         onDispose {
+            listeningClock.update(PlaybackSnapshot.EMPTY, System.nanoTime() / 1_000_000L)?.let { time ->
+                runBlocking { localLibrary.recordListeningTime(time.id, time.millis) }
+            }
             playbackController.close(); catalog.close(); sidebarCatalog.close(); accountHolder.close()
             libraryActions.close(); playlistActions.close(); settings.close()
             localPages.close(); downloads.close(); localLibrary.close()
@@ -470,13 +480,7 @@ private fun DesktopWorkspace(
             titleBar = null,
         ) { insets ->
             Box(Modifier.fillMaxSize().padding(insets).background(palette.background)) {
-                val visibleCatalog = if (!signedIn && destination == DesktopDestination.ALBUMS && catalogState.currentEntry == null) {
-                    val albums = mediaState.index.favoriteAlbums
-                    catalogState.copy(sections = if (albums.isEmpty()) emptyList() else listOf(
-                        com.convx.music.catalog.CatalogSection("device-favourite-albums", "Favourite Albums", albums),
-                    ))
-                } else catalogState
-                val screen = DesktopPageSnapshot(destination, query, visibleCatalog, libraryState, tracks, signedIn)
+                val screen = DesktopPageSnapshot(destination, query, catalogState, libraryState, tracks, signedIn)
                 AnimatedContent(
                     targetState = screen,
                     contentKey = { it.destination to it.catalog.currentEntry?.id },
@@ -488,6 +492,7 @@ private fun DesktopWorkspace(
                     modifier = Modifier.fillMaxSize().layerBackdrop(backdrop),
                     label = "DesktopPageTransition",
                 ) { page ->
+                    val groups = localPage.groups.takeIf { localPage.route == DesktopLocalRoute.Collection(page.destination) }.orEmpty()
                     DesktopPage(
                         destination = page.destination, searchQuery = page.query,
                         onSearchQueryChange = search::editQuery,
@@ -514,9 +519,11 @@ private fun DesktopWorkspace(
                          },
                         contentInset = 64.dp,
                         modifier = Modifier.fillMaxSize(),
-                        localPages = if (localScope || (customAlbumVisible && page.destination == DesktopDestination.ALBUMS)) localPages else null,
-                        customAlbumShelf = if (page.destination == DesktopDestination.ALBUMS && page.catalog.currentEntry == null) {
-                            { CustomAlbumShelf(mediaState.index, localPages) }
+                        localPages = if (localScope || (localGroupVisible && page.destination == destination)) localPages else null,
+                        libraryShelf = if (page.catalog.currentEntry == null) when (page.destination) {
+                            DesktopDestination.ALBUMS -> { { DesktopAlbumShelves(mediaState.index, groups, localPages, catalog::openEntry) } }
+                            DesktopDestination.ARTISTS -> { { DesktopArtistShelves(groups, localPages) } }
+                            else -> null
                         } else null,
                         search = search,
                         playlists = playlists,
@@ -645,8 +652,7 @@ private fun DesktopPlaybackOverlay(
     val toggleLike: () -> Unit = {
         if (localLike) localTrack?.let { media.setFavorite(it.id, !liked) }
         else if (guestLike) currentTrack?.let {
-            val track = com.convx.music.playback.PlaybackRequestTrack(it.providerId, it.id, it.title, it.artists,
-                playbackController.playbackSnapshot.value.durationMs, it.artworkUrl)
+            val track = it.playbackRequest(playbackController.playbackSnapshot.value.durationMs)
             media.setFavoriteTrack(track.catalogTrack(), !liked)
         }
         else currentTrack?.let { likes.setLiked(it.id, !liked) }
@@ -953,9 +959,7 @@ private fun DesktopSidebar(
                 }
                 Spacer(Modifier.height(16.dp))
                 SidebarItem(DesktopDestination.HISTORY, selected == DesktopDestination.HISTORY) { onDestinationSelected(DesktopDestination.HISTORY) }
-                if (!localMode) {
-                    SidebarItem(DesktopDestination.CHARTS, selected == DesktopDestination.CHARTS) { onDestinationSelected(DesktopDestination.CHARTS) }
-                }
+                SidebarItem(DesktopDestination.CHARTS, selected == DesktopDestination.CHARTS) { onDestinationSelected(DesktopDestination.CHARTS) }
             }
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 // Progressive blur under the glass edge: sharp where items scroll
@@ -1082,7 +1086,7 @@ private fun DesktopPage(
     contentInset: Dp,
     modifier: Modifier = Modifier,
     localPages: DesktopLocalLibraryStateHolder? = null,
-    customAlbumShelf: (@Composable () -> Unit)? = null,
+    libraryShelf: (@Composable () -> Unit)? = null,
 ) {
     if (destination == DesktopDestination.SETTINGS) {
         DesktopSettingsPage(koinInject(), koinInject(), koinInject(), onSignInRequested, modifier.padding(top = contentInset))
@@ -1105,7 +1109,7 @@ private fun DesktopPage(
         onHomeFilterSelected = onHomeFilterSelected, onLoadMore = onLoadMore, onRetry = onRetry,
         onSignIn = onSignInRequested, onSetSaved = onSetTrackSaved, onAddToPlaylist = onAddTrackToPlaylist,
         modifier = Modifier.fillMaxSize(), showPageHeader = !searchRoot, topInset = if (searchRoot) 0.dp else contentInset,
-        customAlbumShelf = customAlbumShelf,
+        libraryShelf = libraryShelf,
     )
     }
     if (searchRoot) DesktopSearchPage(search, catalogState.searchFilter, onSearchSubmit, onSearchFilterSelected,

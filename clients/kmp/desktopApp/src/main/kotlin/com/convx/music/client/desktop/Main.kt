@@ -70,6 +70,7 @@ import com.convx.music.playback.presentation.PlaybackSettingsStateHolder
 import com.convx.music.playback.presentation.LyricsStateHolder
 import com.convx.music.lyrics.data.desktopLyricsSources
 import com.convx.music.playback.PlaybackSettingsRepository
+import com.convx.music.playback.PlaybackAlbum
 import com.convx.music.playback.PlaybackCheckpointRepository
 import com.convx.music.playback.PlaybackTrackAnalysisRepository
 import com.music.innertube.innertubeDataModule
@@ -77,6 +78,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.koin.compose.KoinApplication
 import org.koin.dsl.module
 import java.io.File
@@ -104,7 +106,14 @@ private val desktopHostModule = module {
     }
     single { DesktopMediaLibrary(File(desktopLibraryDatabasePath()).parentFile.resolve("media-index.json"),
         File(desktopLibraryDatabasePath()).parentFile.resolve("media-artwork"), get()) }
-    single { DesktopDownloadManager(get(), get(), File(System.getProperty("user.home"), "Music/Convx/Downloads")) }
+    single {
+        val innertube = get<com.music.innertube.InnertubeRepository>()
+        DesktopDownloadManager(get(), get(), File(System.getProperty("user.home"), "Music/Convx/Downloads")) { ids ->
+            innertube.queue(videoIds = ids).map { songs ->
+                songs.mapNotNull { song -> song.album?.let { song.id to PlaybackAlbum(it.name, it.id) } }.toMap()
+            }
+        }
+    }
     factory { DesktopLocalLibraryStateHolder(get(), get(), get()) }
     factory {
         val catalog = get<com.convx.music.catalog.MusicCatalogRepository>()
@@ -205,6 +214,13 @@ fun main(args: Array<String>) {
                 val musicController: DesktopMusicController = org.koin.compose.koinInject()
                 val lastFm: DesktopLastFm = org.koin.compose.koinInject()
                 val playbackSettings: PlaybackSettingsStateHolder = org.koin.compose.koinInject()
+                val settingsRepository: PlaybackSettingsRepository = org.koin.compose.koinInject()
+                val downloads: DesktopDownloadManager = org.koin.compose.koinInject()
+                LaunchedEffect(downloads, settingsRepository) {
+                    settingsRepository.observeSettings().map { it.localMode }.distinctUntilChanged().collectLatest { localMode ->
+                        downloads.restoreAlbumMetadata(online = !localMode)
+                    }
+                }
                 LaunchedEffect(musicController, lastFm, playbackSettings) {
                     combine(playbackSettings.state, lastFm.state) { settings, direct ->
                         settings.desktopMediaSharingEnabled && direct.username == null && !direct.busy && !direct.awaitingApproval

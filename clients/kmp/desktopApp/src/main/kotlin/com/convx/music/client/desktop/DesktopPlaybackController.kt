@@ -57,6 +57,7 @@ internal data class DesktopTrack(
         artists = request.artists,
         providerId = request.providerId,
         artworkUrl = request.artworkUrl,
+        album = request.album,
     )
 }
 
@@ -89,6 +90,7 @@ internal fun CatalogEntry.Track.playbackRequest() = PlaybackRequestTrack(
     artists = artists.map { it.name },
     durationMs = durationMillis,
     artworkUrl = artworkUrls.firstOrNull(),
+    album = album?.playbackAlbum(id.providerId),
 )
 
 internal interface DesktopMusicController : PlaybackController {
@@ -895,6 +897,7 @@ internal class DesktopPlaybackController(
                     artists = track.artists,
                     providerId = track.providerId,
                     artworkUrl = track.artworkUrl,
+                    album = track.album,
                 ),
                 phase = phase,
                 playWhenReady = playWhenReady,

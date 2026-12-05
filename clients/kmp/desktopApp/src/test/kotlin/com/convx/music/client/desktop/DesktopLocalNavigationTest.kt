@@ -58,7 +58,7 @@ class DesktopLocalNavigationTest {
             )) }
             val updated = withTimeout(5_000) { holder.state.first { it.groups.size == 2 } }
             assertEquals(listOf("Local artist", "New artist"), updated.groups.map { it.title })
-            holder.openArtist("New artist")
+            holder.openGroup(DesktopLocalRoute.Artist("New artist"))
             assertEquals(download, withTimeout(5_000) { holder.state.first { it.title == "New artist" } }.songs.single().track)
         } finally { holder.close(); media.close() }
     }

@@ -9,14 +9,18 @@ You can save songs and albums on this computer without a YouTube account by clic
 ### Albums from your music folders
 
 1. In **Local Music**, click **Add music folder** and select a folder containing music.
-2. In **Library → Albums**, click **New album**, select tracks from your folders, and save.
+2. In **Library → Albums**, click **New album**. Search by song title, artist, or album, select tracks from your folders, and save.
 3. Open the album under **My albums** and click **Play** to listen offline.
 
 Use **Edit album** to change its name or tracks. **Delete album** removes the album and keeps the music files on your computer. Previously created albums remain available under **My albums**.
 
+Albums with metadata in local files or downloads appear automatically under **From your music**. wdvx uses file tags and, when online, checks the catalog for missing album details on YouTube Music downloads. Star an album to place it in **Favourite albums** at the top.
+
 In **Library → Artists**, you can browse the artists from your local and downloaded tracks without signing in. The list updates as you download or import music in the app. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
 
-When signed out, **History** shows local and streamed tracks recently played on this computer. **Charts** shows public YouTube Music rankings without signing in. It requires an internet connection.
+Star an artist to place them in **Favourite artists** at the top of **Artists**.
+
+When signed out, **History** shows local and streamed tracks recently played on this computer. **Charts** shows plays and time listened for local songs, artists, and albums, including downloads. Album totals add up the plays and time of their member tracks. Earlier play counts carry over; listening time is measured from v0.2.0 onward. Charts work in **Local mode** and stay on this computer.
 
 ### Audio converter
 

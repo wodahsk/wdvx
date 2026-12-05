@@ -34,11 +34,42 @@ class DesktopDownloadManagerTest {
         val library = DesktopMediaLibrary(File(temporary.root, "index.json"), File(temporary.root, "art"), RecordingLibraryWriter())
         val manager = DesktopDownloadManager(resolver, library, temporary.newFolder("Downloads"))
         try {
-            val track = PlaybackRequestTrack("youtube_music", "progressive", "Progressive fixture", emptyList())
+            val album = PlaybackAlbum("Fixture album", "release-id")
+            val track = PlaybackRequestTrack("youtube_music", "progressive", "Progressive fixture", emptyList(), album = album)
             manager.enqueue(listOf(track)).join()
             withTimeout(20_000) { library.state.first { it.index.downloads.singleOrNull()?.status == DesktopDownloadStatus.COMPLETE } }
             assertContentEquals(bytes, requireNotNull(library.downloadedFile(track)).readBytes())
+            assertEquals(album, library.state.value.index.tracks.single().albumMetadata())
         } finally { manager.close(); library.close(); server.stop(0) }
+    }
+
+    @Test fun fillsAlbumMetadataForExistingDownloadsWithoutChangingTheAudio() = runBlocking {
+        val library = DesktopMediaLibrary(File(temporary.root, "index.json"), File(temporary.root, "art"), RecordingLibraryWriter())
+        val resolver = object : AudioStreamResolver {
+            override suspend fun resolve(track: PlaybackRequestTrack): Result<PlaybackAudioStream> = error("No download is needed")
+        }
+        val audio = temporary.newFile("old.m4a").apply { writeText("existing audio") }
+        val oldTrack = PlaybackRequestTrack("youtube_music", "old", "Previous download", listOf("Artist"))
+        val requests = mutableListOf<List<String>>()
+        val manager = DesktopDownloadManager(resolver, library, temporary.newFolder("Downloads")) { ids ->
+            requests.add(ids)
+            Result.success(mapOf("old" to PlaybackAlbum("Existing release", "release-id")))
+        }
+        try {
+            library.updateIndex { index -> index.copy(tracks = listOf(
+                DesktopLibraryTrack(audio.toURI().toString(), audio.path, oldTrack.title, oldTrack.artists,
+                    downloadedFrom = oldTrack, playCount = 3, downloadTagsChecked = true),
+            )) }
+            manager.restoreAlbumMetadata(online = false)
+            assertTrue(requests.isEmpty())
+            manager.restoreAlbumMetadata(online = true)
+            manager.restoreAlbumMetadata(online = true)
+            val index = library.state.value.index
+            assertEquals(listOf(listOf("old")), requests)
+            assertEquals("Existing release", index.albumGroups().single().title)
+            assertEquals(3, index.tracks.single().playCount)
+            assertEquals("existing audio", audio.readText())
+        } finally { manager.close(); library.close() }
     }
 
     @Test

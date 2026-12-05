@@ -2,6 +2,7 @@ package com.convx.music.client.desktop
 
 import com.convx.music.catalog.*
 import com.convx.music.library.*
+import com.convx.music.playback.PlaybackAlbum
 import com.convx.music.playback.PlaybackRequestTrack
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,15 +40,33 @@ internal data class DesktopLibraryTrack(
     val lastPlayedAt: Long? = null,
     val downloadedFrom: PlaybackRequestTrack? = null,
     val lyricsText: String? = null,
+    val albumArtist: String? = null,
+    val listenedMillis: Long = 0L,
+    val downloadTagsChecked: Boolean = false,
+    val catalogAlbumChecked: Boolean = false,
 ) {
-    fun request() = downloadedFrom ?: PlaybackRequestTrack(LOCAL_MUSIC_PROVIDER, id, title, artists, durationMs,
-        artworkPath?.let { File(it).toURI().toString() })
+    fun albumMetadata(): PlaybackAlbum? = downloadedFrom?.album?.takeIf { it.title.isNotBlank() }
+        ?: album?.trim()?.takeIf(String::isNotEmpty)?.let { PlaybackAlbum(it) }
 
+    fun request() = downloadedFrom?.copy(album = albumMetadata()) ?: PlaybackRequestTrack(
+        LOCAL_MUSIC_PROVIDER, id, title, artists, durationMs, artworkPath?.let { File(it).toURI().toString() },
+        album = albumMetadata(),
+    )
     fun playbackCatalogId() = downloadedFrom?.catalogId() ?: CatalogId(LOCAL_MUSIC_PROVIDER, id)
+
+    fun withLibraryState(previous: DesktopLibraryTrack): DesktopLibraryTrack {
+        val release = downloadedFrom?.let { it.album ?: previous.downloadedFrom?.album }
+        return copy(
+            favorite = previous.favorite, playCount = previous.playCount, lastPlayedAt = previous.lastPlayedAt,
+            addedAt = previous.addedAt, listenedMillis = previous.listenedMillis,
+            album = album ?: release?.title, downloadedFrom = downloadedFrom?.copy(album = release),
+            catalogAlbumChecked = catalogAlbumChecked || previous.catalogAlbumChecked,
+        )
+    }
 
     fun catalogEntry() = CatalogEntry.Track(CatalogId(LOCAL_MUSIC_PROVIDER, id), title,
         listOfNotNull(artworkPath?.let { File(it).toURI().toString() }), artists.map { CatalogArtist(null, it) },
-        album?.let { CatalogAlbumReference(null, it) }, durationMs, false, false, true, favorite)
+        albumMetadata()?.let { CatalogAlbumReference(null, it.title) }, durationMs, false, false, true, favorite)
 }
 
 @Serializable
@@ -84,6 +103,7 @@ internal data class DesktopMediaIndex(
     val favoriteLocalAlbumKeys: Set<String> = emptySet(),
     @SerialName("downloadAlbums") val customAlbums: List<DesktopCustomAlbum> = emptyList(),
     val recentPlays: List<DesktopRecentPlay> = emptyList(),
+    val favoriteArtistKeys: Set<String> = emptySet(),
 ) {
     fun folderAlbumTracks(): Map<CatalogId, DesktopLibraryTrack> {
         if (folders.isEmpty()) return emptyMap()
@@ -189,8 +209,47 @@ internal class DesktopMediaLibrary(
     suspend fun cacheTracks(tracks: List<DesktopLibraryTrack>) {
         writer.saveTracks(tracks.map { track -> PlaylistSyncTrack(track.id, track.title,
             track.artists.map { PlaylistSyncArtist(null, it) }, track.durationMs?.div(1_000)?.toInt(),
-            track.artworkPath?.let { File(it).toURI().toString() }, track.album?.let { PlaylistSyncAlbum("local:${it.lowercase()}", it) },
+            track.artworkPath?.let { File(it).toURI().toString() }, track.albumMetadata()?.let { album ->
+                PlaylistSyncAlbum(album.id ?: "local:${album.title.lowercase()}", album.title)
+            },
             null, null, false, null, null, false) })
+    }
+
+    suspend fun readMissingDownloadTags() = withContext(Dispatchers.IO) {
+        ready.await()
+        val tagged = state.value.index.tracks.mapNotNull { track ->
+            val request = track.downloadedFrom ?: return@mapNotNull null
+            if (track.albumMetadata() != null || track.downloadTagsChecked) return@mapNotNull null
+            val file = File(track.filePath)
+            if (!file.isFile || !file.canRead()) return@mapNotNull null
+            ensureActive()
+            track.id to readDownloadedTrack(file, request)
+        }.toMap()
+        if (tagged.isEmpty()) return@withContext
+        updateIndex { index ->
+            index.copy(tracks = index.tracks.map { track ->
+                val read = tagged[track.id]
+                val request = track.downloadedFrom
+                if (read == null || request == null || track.albumMetadata() != null) track
+                else track.copy(album = read.album, albumArtist = read.albumArtist,
+                    artworkPath = track.artworkPath ?: read.artworkPath, downloadTagsChecked = true,
+                    downloadedFrom = request.copy(album = read.albumMetadata()))
+            })
+        }
+    }
+
+    suspend fun updateDownloadAlbums(checkedIds: Set<String>, albums: Map<String, PlaybackAlbum>) = withContext(Dispatchers.IO) {
+        updateIndex { index ->
+            val tracks = index.tracks.map { track ->
+                val request = track.downloadedFrom
+                if (request?.providerId != YOUTUBE_MUSIC_PROVIDER || request.id !in checkedIds || track.albumMetadata() != null) track
+                else {
+                    val album = albums[request.id]
+                    track.copy(album = album?.title, downloadedFrom = request.copy(album = album), catalogAlbumChecked = true)
+                }
+            }
+            if (tracks == index.tracks) index else index.copy(tracks = tracks)
+        }
     }
 
     suspend fun updateIndex(transform: (DesktopMediaIndex) -> DesktopMediaIndex) {
@@ -237,7 +296,10 @@ internal class DesktopMediaLibrary(
     }
 
     suspend fun deleteCustomAlbum(id: String) = withContext(Dispatchers.IO) {
-        updateIndex { index -> index.copy(customAlbums = index.customAlbums.filterNot { it.id == id }) }
+        updateIndex { index -> index.copy(
+            customAlbums = index.customAlbums.filterNot { it.id == id },
+            favoriteLocalAlbumKeys = index.favoriteLocalAlbumKeys - customAlbumKey(id),
+        ) }
     }
 
     fun addFolder(folder: File) = scope.launch {
@@ -282,7 +344,7 @@ internal class DesktopMediaLibrary(
         if (download == null) {
             index.copy(tracks = index.tracks.map { if (it.id == id) it.copy(favorite = favorite) else it })
         } else {
-            val catalog = index.favoriteTracks.firstOrNull { it.id == download.catalogId() } ?: download.catalogTrack(file.album)
+            val catalog = index.favoriteTracks.firstOrNull { it.id == download.catalogId() } ?: download.catalogTrack(file.albumMetadata()?.title)
             index.withFavoriteTrack(catalog, favorite)
         }
     }
@@ -297,7 +359,14 @@ internal class DesktopMediaLibrary(
     }
 
     fun setFavoriteLocalAlbum(key: String, favorite: Boolean) = updateFavorites { index ->
-        index.copy(favoriteLocalAlbumKeys = if (favorite) index.favoriteLocalAlbumKeys + key else index.favoriteLocalAlbumKeys - key)
+        val previous = index.tracks.filter { it.albumGroupKey() == key }.mapNotNull(DesktopLibraryTrack::legacyAlbumKey)
+        val remaining = index.favoriteLocalAlbumKeys - previous.toSet() - key
+        index.copy(favoriteLocalAlbumKeys = if (favorite) remaining + key else remaining)
+    }
+
+    fun setFavoriteArtist(name: String, favorite: Boolean) = updateFavorites { index ->
+        val key = artistKey(name)
+        index.copy(favoriteArtistKeys = if (favorite) index.favoriteArtistKeys + key else index.favoriteArtistKeys - key)
     }
 
     private fun updateFavorites(transform: (DesktopMediaIndex) -> DesktopMediaIndex) = scope.launch {
@@ -312,11 +381,12 @@ internal class DesktopMediaLibrary(
         try {
             updateIndex { index ->
                 val playedAt = System.currentTimeMillis()
-                val previous = index.recentPlays.filterNot { it.track.catalogId() == id }
-                index.copy(
-                    tracks = index.tracks.map { item ->
-                        if (item.playbackCatalogId() == id) item.copy(playCount = item.playCount + 1, lastPlayedAt = playedAt)
-                        else item
+            val previous = index.recentPlays.filterNot { it.track.catalogId() == id }
+            index.copy(
+                tracks = index.tracks.map { item ->
+                    if (item.playbackCatalogId() == id && File(item.filePath).isFile)
+                        item.copy(playCount = item.playCount + 1, lastPlayedAt = playedAt)
+                    else item
                     },
                     // shortcut: keep 500 recent tracks in the index, move history to a database for longer retention.
                     recentPlays = (listOf(DesktopRecentPlay(track, playedAt)) + previous).take(500),
@@ -326,6 +396,23 @@ internal class DesktopMediaLibrary(
             throw cancelled
         } catch (_: Exception) {
             report("Couldn't save your listening history.")
+        }
+    }
+
+    suspend fun recordListeningTime(id: CatalogId, millis: Long) = withContext(Dispatchers.IO) {
+        try {
+            updateIndex { index ->
+                val tracks = index.tracks.map { track ->
+                    if (track.playbackCatalogId() == id && File(track.filePath).isFile)
+                        track.copy(listenedMillis = track.listenedMillis + millis)
+                    else track
+                }
+                if (tracks == index.tracks) index else index.copy(tracks = tracks)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            report("Couldn't save your listening time.")
         }
     }
 
@@ -364,16 +451,20 @@ internal class DesktopMediaLibrary(
                 uniqueFiles.forEachIndexed { index, file ->
                     ensureActive()
                     val old = existing[file.path]
-                    val result = if (old != null && old.modifiedAt == file.lastModified() && old.bytes == file.length()) old else readTrack(file)
+                    val result = when {
+                        old != null && old.modifiedAt == file.lastModified() && old.bytes == file.length() -> old
+                        old?.downloadedFrom != null -> readDownloadedTrack(file, old.downloadedFrom)
+                        else -> readTrack(file)
+                    }
                     scanned.add(result)
                     mutableState.update { it.copy(scannedFiles = index + 1) }
                     if (index == 0 || (index + 1) % 20 == 0 || System.currentTimeMillis() - lastPublish >= 1_000) {
                         val batch = scanned.toList()
                         updateIndex { current ->
                             val byId = current.tracks.associateBy { it.id }
-                            current.copy(tracks = (current.tracks + batch.map { track -> byId[track.id]?.let { previous ->
-                                track.copy(favorite = previous.favorite, playCount = previous.playCount, lastPlayedAt = previous.lastPlayedAt, addedAt = previous.addedAt)
-                            } ?: track }).associateBy { it.id }.values.toList())
+                            current.copy(tracks = (current.tracks + batch.map { track ->
+                                byId[track.id]?.let(track::withLibraryState) ?: track
+                            }).associateBy { it.id }.values.toList())
                         }
                         lastPublish = System.currentTimeMillis()
                     }
@@ -381,9 +472,9 @@ internal class DesktopMediaLibrary(
                 updateIndex { current ->
                     val byId = current.tracks.associateBy { it.id }
                     val retained = current.tracks.filter { it.downloadedFrom != null || it.filePath in current.files || unavailable.any { root -> Path.of(it.filePath).startsWith(root) } }
-                    current.copy(tracks = (retained + scanned.map { track -> byId[track.id]?.let { old ->
-                        track.copy(favorite = old.favorite, playCount = old.playCount, lastPlayedAt = old.lastPlayedAt, addedAt = old.addedAt)
-                    } ?: track }).distinctBy { it.id })
+                    current.copy(tracks = (retained + scanned.map { track ->
+                        byId[track.id]?.let(track::withLibraryState) ?: track
+                    }).distinctBy { it.id })
                 }
                 cacheTracks(mutableState.value.index.tracks)
                 mutableState.update { it.copy(message = if (unavailable.isNotEmpty()) "Some music folders are unavailable. Their library entries have been kept." else null) }
@@ -391,6 +482,16 @@ internal class DesktopMediaLibrary(
             catch (_: Exception) { mutableState.update { it.copy(message = "Couldn't finish scanning. Check the selected folders and try again.") } }
             finally { if (generation == scanGeneration.get()) mutableState.update { it.copy(scanning = false) } }
         }
+    }
+
+    fun readDownloadedTrack(file: File, track: PlaybackRequestTrack): DesktopLibraryTrack {
+        val tagged = readTrack(file)
+        val album = track.album?.takeIf { it.title.isNotBlank() } ?: tagged.albumMetadata()
+        return tagged.copy(
+            title = track.title, artists = track.artists.ifEmpty { tagged.artists }, album = album?.title,
+            durationMs = track.durationMs ?: tagged.durationMs, downloadedFrom = track.copy(album = album),
+            downloadTagsChecked = true,
+        )
     }
 
     private fun readTrack(file: File): DesktopLibraryTrack {
@@ -404,7 +505,8 @@ internal class DesktopMediaLibrary(
                     .map { File(file.parentFile, it) }.firstOrNull { it.isFile }?.path
                 base.copy(title = tags["title"]?.takeIf { it.isNotBlank() } ?: base.title,
                     artists = (tags["artist"] ?: tags["album_artist"])?.split(';')?.map(String::trim)?.filter(String::isNotBlank).orEmpty(),
-                    album = tags["album"]?.takeIf { it.isNotBlank() }, durationMs = (grabber.lengthInTime / 1_000).takeIf { it > 0 }, artworkPath = cover,
+                    album = tags["album"]?.trim()?.takeIf(String::isNotEmpty), durationMs = (grabber.lengthInTime / 1_000).takeIf { it > 0 }, artworkPath = cover,
+                    albumArtist = tags["album_artist"]?.trim()?.takeIf(String::isNotEmpty),
                     lyricsText = (tags["lyrics"] ?: tags["unsyncedlyrics"])?.take(100_000))
             }
         } catch (error: Exception) {

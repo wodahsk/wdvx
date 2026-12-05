@@ -45,12 +45,16 @@ class DesktopGuestLibraryTest {
         val local = DesktopLocalLibraryStateHolder(media, writer, writer, Dispatchers.Default)
         val playlistId = try {
             val download = DesktopLibraryTrack(
-                "file:///offline-song.webm", "offline-song.webm", song.title, downloadedFrom = song.playbackRequest(),
+                "file:///offline-song.webm", "offline-song.webm", song.title, song.artists.map { it.name },
+                downloadedFrom = song.playbackRequest(),
             )
-            media.updateIndex { it.copy(tracks = listOf(download)) }
+            media.updateIndex { it.copy(tracks = listOf(download),
+                customAlbums = listOf(DesktopCustomAlbum("custom", "Saved mix", listOf(song.id)))) }
             media.setFavoriteTrack(song, true).join()
             media.setFavoriteAlbum(album, true).join()
             media.setFavoriteLocalAlbum("test artist\u0000local album", true).join()
+            media.setFavoriteLocalAlbum(customAlbumKey("custom"), true).join()
+            media.setFavoriteArtist("Test artist", true).join()
             assertTrue(local.createPlaylistAndAdd("Minha playlist", song.toLocalSong()))
             val playlist = writer.observePlaylists(PlaylistOrder.NAME, false).first().single()
             assertTrue(playlist.isLocal)
@@ -70,7 +74,9 @@ class DesktopGuestLibraryTest {
             savedMedia.awaitReady()
             assertEquals(listOf("previous-folder"), savedMedia.state.value.index.folders)
             assertEquals(listOf(album), savedMedia.state.value.index.favoriteAlbums)
-            assertEquals(setOf("test artist\u0000local album"), savedMedia.state.value.index.favoriteLocalAlbumKeys)
+            assertEquals(setOf("test artist\u0000local album", customAlbumKey("custom")), savedMedia.state.value.index.favoriteLocalAlbumKeys)
+            assertEquals("Saved mix", savedMedia.state.value.index.albumGroups().single { it.favorite }.title)
+            assertEquals("Test artist", savedMedia.state.value.index.artistGroups().single { it.favorite }.title)
             library.show(DesktopDestination.LIKED)
             val favourites = withTimeout(5_000) { library.state.first { it.songs.size == 1 } }
             assertEquals(song.id, favourites.songs.single().track.catalogId())

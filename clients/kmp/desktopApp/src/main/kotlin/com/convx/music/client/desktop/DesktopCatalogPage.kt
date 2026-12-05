@@ -69,7 +69,7 @@ internal fun DesktopCatalogPage(
     modifier: Modifier = Modifier,
     showPageHeader: Boolean = true,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
-    customAlbumShelf: (@Composable () -> Unit)? = null,
+    libraryShelf: (@Composable () -> Unit)? = null,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -151,7 +151,7 @@ internal fun DesktopCatalogPage(
                     CatalogActionButton("Sign in", onSignIn)
                 }
             }
-            if (customAlbumShelf != null) item(key = "custom-albums") { customAlbumShelf() }
+            if (libraryShelf != null) item(key = "local-library-shelf") { libraryShelf() }
             if (state.isLoading && state.sections.isEmpty()) item(key = "loading") { DesktopPageSkeleton() }
             if (!accountRequired) state.message?.let { message -> item(key = "error") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -159,12 +159,10 @@ internal fun DesktopCatalogPage(
                     CatalogTextButton("Try again", onRetry)
                 }
             } }
-            if (!state.isLoading && !accountRequired && state.sections.isEmpty() && state.message == null) item(key = "empty") {
+            if (!state.isLoading && !accountRequired && state.sections.isEmpty() && state.message == null && libraryShelf == null) item(key = "empty") {
                 Text(when {
                     isSearch && state.searchQuery.isBlank() -> "Search songs, artists, albums, and playlists."
                     isSearch -> "No results for “${state.searchQuery}”."
-                    destination == DesktopDestination.ALBUMS && !signedIn -> "No favourite albums yet. Use the star on an album from Search."
-                    destination == DesktopDestination.CHARTS && entry == null -> "Charts aren't available right now."
                     else -> "Your music will appear here."
                 }, color = palette.muted, fontSize = 15.sp)
             }

@@ -175,7 +175,7 @@ internal fun DesktopExpandedPlayer(
                                 var menu by remember { mutableStateOf(false) }
                                 PlayerGlyphButton(DesktopGlyphKind.MORE, "Playback options", size = 32, icon = 17, onClick = { menu = true })
                                 dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
-                                    DesktopDownloadAction(track?.let { com.convx.music.playback.PlaybackRequestTrack(it.providerId, it.id, it.title, it.artists, playback.durationMs, it.artworkUrl) },
+                                    DesktopDownloadAction(track?.playbackRequest(playback.durationMs),
                                         menuItem = true, onAction = { menu = false })
                                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { onCrossfade(); menu = false }) { Text(if (crossfade) "Turn Off Crossfade" else "Crossfade") }
                                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { onAutoMix(); menu = false }) { Text(if (autoMix) "Turn Off AutoMix" else "AutoMix") }
@@ -202,7 +202,7 @@ internal fun DesktopExpandedPlayer(
                         DesktopPlayerVolume(controller, compact = referenceLayout)
                         }
                         PlayerSection.ACTION_ROW -> Row(Modifier.fillMaxWidth().then(sectionBounds(part)), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            DesktopDownloadAction(track?.let { com.convx.music.playback.PlaybackRequestTrack(it.providerId, it.id, it.title, it.artists, playback.durationMs, it.artworkUrl) }, size = 40)
+                            DesktopDownloadAction(track?.playbackRequest(playback.durationMs), size = 40)
                             Spacer(Modifier.width(18.dp))
                             PlayerGlyphButton(DesktopGlyphKind.CROSSFADE, "Crossfade", crossfade, onClick = onCrossfade)
                             Spacer(Modifier.width(18.dp))

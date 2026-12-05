@@ -2,6 +2,9 @@ package com.convx.music.playback
 
 import kotlinx.serialization.Serializable
 
+@Serializable
+data class PlaybackAlbum(val title: String, val id: String? = null)
+
 /** Portable identity for the track currently exposed by a playback adapter. */
 @Serializable
 data class PlaybackTrackSnapshot(
@@ -10,6 +13,7 @@ data class PlaybackTrackSnapshot(
     val artists: List<String>,
     val providerId: String = "youtube_music",
     val artworkUrl: String? = null,
+    val album: PlaybackAlbum? = null,
 )
 
 @Serializable
@@ -28,6 +32,7 @@ data class PlaybackRequestTrack(
     val durationMs: Long? = null,
     val artworkUrl: String? = null,
     val queueOrigin: PlaybackQueueOrigin = PlaybackQueueOrigin.USER,
+    val album: PlaybackAlbum? = null,
 )
 
 @Serializable

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.convx.music.catalog.CatalogEntry
 import com.convx.music.catalog.presentation.RemoteArtwork
+import com.convx.music.playback.PlaybackAlbum
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import org.koin.compose.koinInject
@@ -134,12 +135,14 @@ internal fun DesktopTabletDetailHeader(
                 Spacer(Modifier.width(7.dp))
                  Text(if (playing) "Pause" else "Play", color = palette.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
              }
-             if (entry is CatalogEntry.Album && !signedIn) DesktopAlbumFavoriteButton(entry)
+              if (entry is CatalogEntry.Album) DesktopAlbumFavoriteButton(entry)
             Box {
                 TabletCircle(DesktopGlyphKind.MORE, "More options", palette.foreground, palette.foreground.copy(alpha = 0.08f), 36.dp, { menu = true })
                 dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
-                        downloads.enqueue(tracks.map { it.request }); menu = false
+                        val album = (entry as? CatalogEntry.Album)?.let { PlaybackAlbum(it.title, it.id.value) }
+                        downloads.enqueue(tracks.map { it.request.copy(album = album ?: it.request.album) })
+                        menu = false
                     }) { Text("Download") }
                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
                         controller.appendQueue(tracks.map { it.request }); menu = false

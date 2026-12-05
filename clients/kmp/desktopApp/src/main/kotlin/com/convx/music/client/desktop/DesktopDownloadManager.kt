@@ -1,6 +1,8 @@
 package com.convx.music.client.desktop
 
+import com.convx.music.catalog.YOUTUBE_MUSIC_PROVIDER
 import com.convx.music.playback.AudioStreamResolver
+import com.convx.music.playback.PlaybackAlbum
 import com.convx.music.playback.PlaybackRequestTrack
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
@@ -22,6 +24,7 @@ internal class DesktopDownloadManager(
     private val resolver: AudioStreamResolver,
     private val library: DesktopMediaLibrary,
     private val defaultDirectory: File,
+    private val lookupAlbums: suspend (List<String>) -> Result<Map<String, PlaybackAlbum>> = { Result.success(emptyMap()) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ ->
         library.report("Couldn't save download changes. Check the app's storage and try again.")
@@ -113,6 +116,33 @@ internal class DesktopDownloadManager(
             return@launch
         }
         library.updateIndex { it.copy(downloadDirectory = directory.canonicalPath) }
+    }
+
+    suspend fun restoreAlbumMetadata(online: Boolean) {
+        try {
+            library.readMissingDownloadTags()
+            if (online) {
+                library.state.value.index.tracks.mapNotNull(::missingCatalogAlbum).distinct().chunked(50)
+                    .forEach { loadCatalogAlbums(it) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            library.report("Couldn't save album information for your downloads.")
+        }
+    }
+
+    private fun missingCatalogAlbum(track: DesktopLibraryTrack): String? =
+        track.downloadedFrom?.takeIf {
+            it.providerId == YOUTUBE_MUSIC_PROVIDER && track.albumMetadata() == null && !track.catalogAlbumChecked
+        }?.id
+
+    private suspend fun loadCatalogAlbums(ids: List<String>) {
+        val albums = lookupAlbums(ids).getOrElse {
+            if (it is CancellationException) throw it
+            return
+        }
+        library.updateDownloadAlbums(ids.toSet(), albums)
     }
 
     private suspend fun transfer(id: String) {
@@ -210,22 +240,27 @@ internal class DesktopDownloadManager(
                 }
                 currentCoroutineContext().ensureActive()
                 Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                val storedTrack = download.track.copy(durationMs = download.track.durationMs ?: stream.durationMs)
-                val localTrack = DesktopLibraryTrack(destination.toURI().toString(), destination.path, storedTrack.title, storedTrack.artists,
-                    durationMs = storedTrack.durationMs, modifiedAt = destination.lastModified(),
-                    bytes = destination.length(), downloadedFrom = storedTrack)
-                library.updateIndex { index -> index.copy(
-                    downloads = index.downloads.map { if (key(it.track) == id) it.copy(status = DesktopDownloadStatus.COMPLETE,
-                        receivedBytes = destination.length(), totalBytes = destination.length(), message = null) else it },
-                    tracks = (index.tracks.filterNot { it.filePath == destination.path } + localTrack)) }
+                val request = download.track.copy(durationMs = download.track.durationMs ?: stream.durationMs)
+                val localTrack = library.readDownloadedTrack(destination, request)
+                val storedTrack = localTrack.request()
+                library.updateIndex { index ->
+                    val existing = index.tracks.firstOrNull { it.filePath == destination.path }
+                    index.copy(
+                        downloads = index.downloads.map { if (key(it.track) == id) it.copy(track = storedTrack, status = DesktopDownloadStatus.COMPLETE,
+                            receivedBytes = destination.length(), totalBytes = destination.length(), message = null) else it },
+                        tracks = index.tracks.filterNot { it.filePath == destination.path } + (existing?.let(localTrack::withLibraryState) ?: localTrack),
+                    )
+                }
                 try {
                     library.cacheTracks(listOf(localTrack))
-                    library.cacheArtwork(storedTrack.artworkUrl)?.let { artwork ->
+                    missingCatalogAlbum(localTrack)?.let { loadCatalogAlbums(listOf(it)) }
+                    if (localTrack.artworkPath == null) library.cacheArtwork(storedTrack.artworkUrl)?.let { artwork ->
                         library.updateIndex { index -> index.copy(tracks = index.tracks.map {
                             if (it.id == localTrack.id) it.copy(artworkPath = artwork) else it
                         }) }
-                        library.cacheTracks(listOf(localTrack.copy(artworkPath = artwork)))
                     }
+                    library.state.value.index.tracks.firstOrNull { it.id == localTrack.id && it != localTrack }
+                        ?.let { library.cacheTracks(listOf(it)) }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { library.report("The audio was downloaded. Artwork or playlist metadata couldn't be saved; rescan to try again.") }
                 return
