@@ -38,6 +38,8 @@ class RoomPlaylistRepository(
     override fun observePlaylistTracks(playlistId: String): Flow<List<PlaylistTrack>> =
         dao.observeEntriesWithTracks(playlistId).map { entries -> entries.map(MusicLibraryEntryWithTrack::toPlaylistTrack) }
 
+    override fun observePlaylistCoverArt(playlistId: String): Flow<List<String>> = dao.observePlaylistCoverArt(playlistId)
+
     override suspend fun playlistSongIds(playlistId: String): List<String> = dao.getSongIds(playlistId)
 
     override suspend fun savePlaylist(playlist: PlaylistDetail) {

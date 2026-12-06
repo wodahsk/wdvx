@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,7 +70,7 @@ internal fun DesktopCatalogPage(
     modifier: Modifier = Modifier,
     showPageHeader: Boolean = true,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
-    libraryShelf: (@Composable () -> Unit)? = null,
+    libraryShelf: ((LazyListScope, Int) -> Unit)? = null,
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -151,7 +152,7 @@ internal fun DesktopCatalogPage(
                     CatalogActionButton("Sign in", onSignIn)
                 }
             }
-            if (libraryShelf != null) item(key = "local-library-shelf") { libraryShelf() }
+            libraryShelf?.invoke(this, libraryGridColumns(maxWidth - gutter * 2))
             if (state.isLoading && state.sections.isEmpty()) item(key = "loading") { DesktopPageSkeleton() }
             if (!accountRequired) state.message?.let { message -> item(key = "error") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -331,7 +332,8 @@ private fun CatalogArtworkCard(
         }
         Box(Modifier.fillMaxWidth().height(if (editorial || video) width * .5625f else if (featured) width * 1.333f else width)
             .clip(shape).background(palette.surface)) {
-            RemoteArtwork(entry.artworkUrls.firstOrNull(), Modifier.fillMaxSize())
+            if (entry is CatalogEntry.Playlist) DesktopCatalogPlaylistCover(entry, Modifier.fillMaxSize(), shape, loadPreview = true)
+            else RemoteArtwork(entry.artworkUrls.firstOrNull(), Modifier.fillMaxSize())
             if (featured) {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.78f)))))
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {

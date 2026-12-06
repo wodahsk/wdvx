@@ -104,8 +104,13 @@ internal fun DesktopTabletDetailHeader(
     BoxWithConstraints(Modifier.fillMaxWidth().layerBackdrop(backdrop).padding(top = 8.dp, bottom = 34.dp)) {
       val coverSize = minOf(270.dp, maxWidth * .36f)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(34.dp), verticalAlignment = Alignment.CenterVertically) {
-        val image = artwork.album?.sized(1200) ?: entry.artworkUrls.firstOrNull()
-        RemoteArtwork(image, Modifier.size(coverSize).shadow(18.dp, RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).background(palette.surface))
+         val image = artwork.album?.sized(1200) ?: entry.artworkUrls.firstOrNull()
+         val shape = RoundedCornerShape(9.dp)
+         val coverModifier = Modifier.size(coverSize).shadow(18.dp, shape)
+         if (entry is CatalogEntry.Playlist) {
+             val trackArt = remember(tracks) { tracks.asSequence().map { it.artworkUrl }.playlistCoverTiles() }
+             DesktopCatalogPlaylistCover(entry, coverModifier, shape, trackArt = trackArt)
+         } else RemoteArtwork(image, coverModifier.clip(shape).background(palette.surface))
         Column(Modifier.weight(1f).heightIn(min = coverSize), verticalArrangement = Arrangement.Center) {
         Text(entry.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp,
             letterSpacing = (-.6).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -137,8 +142,20 @@ internal fun DesktopTabletDetailHeader(
              }
               if (entry is CatalogEntry.Album) DesktopAlbumFavoriteButton(entry)
             Box {
-                TabletCircle(DesktopGlyphKind.MORE, "More options", palette.foreground, palette.foreground.copy(alpha = 0.08f), 36.dp, { menu = true })
-                dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
+                 TabletCircle(DesktopGlyphKind.MORE, "More options", palette.foreground, palette.foreground.copy(alpha = 0.08f), 36.dp, { menu = true })
+                 dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
+                     if (entry is CatalogEntry.Playlist) {
+                         val media: DesktopMediaLibrary = koinInject()
+                         val cover = rememberPlaylistCover(entry.id)
+                         dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
+                             menu = false
+                             chooseMediaFile("Choose playlist cover", playlistCoverFormats) { media.setPlaylistCover(entry.id, it) }
+                         }) { Text("Choose cover…") }
+                         if (cover != null) dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
+                             menu = false
+                             media.setPlaylistCover(entry.id, null)
+                         }) { Text("Use automatic cover") }
+                     }
                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
                         val album = (entry as? CatalogEntry.Album)?.let { PlaybackAlbum(it.title, it.id.value) }
                         downloads.enqueue(tracks.map { it.request.copy(album = album ?: it.request.album) })

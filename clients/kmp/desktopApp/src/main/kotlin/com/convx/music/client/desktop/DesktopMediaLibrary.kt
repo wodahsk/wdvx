@@ -104,6 +104,7 @@ internal data class DesktopMediaIndex(
     @SerialName("downloadAlbums") val customAlbums: List<DesktopCustomAlbum> = emptyList(),
     val recentPlays: List<DesktopRecentPlay> = emptyList(),
     val favoriteArtistKeys: Set<String> = emptySet(),
+    val playlistCovers: Map<String, String> = emptyMap(),
 ) {
     fun folderAlbumTracks(): Map<CatalogId, DesktopLibraryTrack> {
         if (folders.isEmpty()) return emptyMap()
@@ -181,6 +182,37 @@ internal class DesktopMediaLibrary(
 
     suspend fun awaitReady() = ready.await()
     fun report(message: String) { mutableState.update { it.copy(message = message) } }
+
+    fun playlistCoverFile(name: String?): File? = name?.takeIf(playlistImageName::matches)
+        ?.let(artworkDirectory::resolve)?.takeIf(File::isFile)
+
+    fun setPlaylistCover(id: CatalogId, source: File?) = scope.launch {
+        var pending: File? = null
+        var previous: String? = null
+        try {
+            if (source != null) {
+                val image = readDesktopImage(source)
+                artworkDirectory.mkdirs()
+                pending = File(artworkDirectory, "playlist-${UUID.randomUUID()}.png")
+                pending.writeBytes(image)
+            }
+            val key = id.playlistCoverKey()
+            updateIndex { index ->
+                previous = index.playlistCovers[key]
+                val covers = index.playlistCovers - key
+                if (previous == null && pending == null) index
+                else index.copy(playlistCovers = pending?.let { covers + (key to it.name) } ?: covers)
+            }
+        } catch (cancelled: CancellationException) {
+            pending?.delete()
+            throw cancelled
+        } catch (error: Exception) {
+            pending?.delete()
+            report(if (error is IllegalArgumentException) error.message ?: "Couldn't read this cover." else "Couldn't save the playlist cover.")
+            return@launch
+        }
+        playlistCoverFile(previous)?.delete()
+    }
 
     suspend fun cacheArtwork(url: String?): String? = withContext(Dispatchers.IO) {
         if (url.isNullOrBlank() || !url.startsWith("https://")) return@withContext null
@@ -537,5 +569,6 @@ internal class DesktopMediaLibrary(
 
     companion object {
         val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "webm", "ogg", "opus", "wma", "aiff", "aif", "alac", "ape")
+        private val playlistImageName = Regex("playlist-[0-9a-f-]{36}\\.png")
     }
 }

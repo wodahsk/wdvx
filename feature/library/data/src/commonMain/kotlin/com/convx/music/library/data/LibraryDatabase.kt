@@ -148,6 +148,19 @@ interface MusicLibraryDao {
     )
     fun observeEntriesWithTracks(playlistId: String): Flow<List<MusicLibraryEntryWithTrack>>
 
+    @Query(
+        """
+        SELECT track.thumbnailUrl
+        FROM music_library_playlist_entry AS entry
+        JOIN music_library_track AS track ON track.id = entry.songId
+        WHERE entry.playlistId = :playlistId AND LENGTH(TRIM(track.thumbnailUrl)) > 0
+        GROUP BY track.thumbnailUrl
+        ORDER BY MIN(entry.position), MIN(entry.id)
+        LIMIT 4
+        """,
+    )
+    fun observePlaylistCoverArt(playlistId: String): Flow<List<String>>
+
     @Transaction
     @Query(
         "SELECT * FROM music_library_playlist_entry WHERE playlistId = :playlistId ORDER BY position, id",

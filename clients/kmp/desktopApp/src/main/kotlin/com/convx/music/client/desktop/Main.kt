@@ -115,6 +115,7 @@ private val desktopHostModule = module {
         }
     }
     factory { DesktopLocalLibraryStateHolder(get(), get(), get()) }
+    single { DesktopPlaylistPreviews(get()) }
     factory {
         val catalog = get<com.convx.music.catalog.MusicCatalogRepository>()
         val innertube = get<com.music.innertube.InnertubeRepository>()

@@ -521,8 +521,8 @@ private fun DesktopWorkspace(
                         modifier = Modifier.fillMaxSize(),
                         localPages = if (localScope || (localGroupVisible && page.destination == destination)) localPages else null,
                         libraryShelf = if (page.catalog.currentEntry == null) when (page.destination) {
-                            DesktopDestination.ALBUMS -> { { DesktopAlbumShelves(mediaState.index, groups, localPages, catalog::openEntry) } }
-                            DesktopDestination.ARTISTS -> { { DesktopArtistShelves(groups, localPages) } }
+                            DesktopDestination.ALBUMS -> { { list, columns -> list.desktopAlbumShelves(mediaState.index, groups, localPages, columns, catalog::openEntry) } }
+                            DesktopDestination.ARTISTS -> { { list, columns -> list.desktopArtistShelves(groups, localPages, columns) } }
                             else -> null
                         } else null,
                         search = search,
@@ -944,7 +944,7 @@ private fun DesktopSidebar(
                         .desktopInteractive(hoverColor = palette.foreground.copy(alpha = .06f)) { onEntrySelected(playlist) }
                         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        RemoteArtwork(playlist.artworkUrls.firstOrNull(), Modifier.size(23.dp).clip(RoundedCornerShape(4.dp)).background(palette.separator))
+                         DesktopCatalogPlaylistCover(playlist, Modifier.size(23.dp), shape = RoundedCornerShape(4.dp))
                         Text(playlist.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -953,7 +953,7 @@ private fun DesktopSidebar(
                         .desktopInteractive(hoverColor = palette.foreground.copy(alpha = .06f)) { onLocalPlaylistSelected(playlist.id) }
                         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        LocalCover(playlist.artworkUrls.firstOrNull(), Modifier.size(23.dp))
+                         DesktopLocalPlaylistCover(playlist.id, Modifier.size(23.dp), playlist.artworkUrls.firstOrNull())
                         Text(playlist.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -1086,7 +1086,7 @@ private fun DesktopPage(
     contentInset: Dp,
     modifier: Modifier = Modifier,
     localPages: DesktopLocalLibraryStateHolder? = null,
-    libraryShelf: (@Composable () -> Unit)? = null,
+    libraryShelf: ((androidx.compose.foundation.lazy.LazyListScope, Int) -> Unit)? = null,
 ) {
     if (destination == DesktopDestination.SETTINGS) {
         DesktopSettingsPage(koinInject(), koinInject(), koinInject(), onSignInRequested, modifier.padding(top = contentInset))

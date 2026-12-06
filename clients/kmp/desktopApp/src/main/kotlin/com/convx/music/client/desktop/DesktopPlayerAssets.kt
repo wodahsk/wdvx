@@ -27,9 +27,7 @@ internal class DesktopPlayerAssets(private val directory: File) {
     fun file(name: String): File? = name.takeIf(::isSafePlayerAsset)?.let { directory.resolve(it) }?.takeIf(File::isFile)
 
     fun install(source: File, customization: PlayerCustomization): String {
-        require(source.isFile && source.length() in 1..DIY_MAX_ASSET_BYTES) { "Choose an image smaller than 8 MB." }
-        val bytes = source.readBytes()
-        validateImage(bytes)
+        val bytes = readDesktopImage(source)
         val name = assetName(bytes)
         val referenced = customization.assets() + name
         val total = referenced.sumOf { if (it == name) bytes.size.toLong() else file(it)?.length() ?: 0 }
@@ -91,7 +89,7 @@ internal class DesktopPlayerAssets(private val directory: File) {
         val preset = desktop ?: importAndroidPreset(manifest)
         val player = preset.player.normalized()
         val assets = player.assets().associateWith { name ->
-            requireNotNull(entries["assets/$name"]) { "The preset is missing an image." }.also(::validateImage)
+            requireNotNull(entries["assets/$name"]) { "The preset is missing an image." }.also(::validateDesktopImage)
         }
         require(assets.values.sumOf { it.size.toLong() } <= DIY_MAX_ASSET_BYTES) { "The player's images exceed 8 MB." }
         val installed = assets.mapValues { (_, bytes) -> assetName(bytes).also { writeAsset(it, bytes) } }
@@ -134,20 +132,32 @@ internal class DesktopPlayerAssets(private val directory: File) {
     private fun assetName(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it) } + ".png"
 
-    private fun validateImage(bytes: ByteArray) {
-        ImageIO.createImageInputStream(bytes.inputStream()).use { input ->
-            val readers = ImageIO.getImageReaders(input)
-            require(readers.hasNext()) { "Use a PNG, JPEG, GIF, or BMP image." }
-            val reader = readers.next()
-            try {
-                reader.input = input
-                val width = reader.getWidth(0); val height = reader.getHeight(0)
-                require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= 32_000_000) { "Choose an image up to 8192 pixels and 32 megapixels." }
-            } finally { reader.dispose() }
-        }
-    }
-
     private fun pref(name: String, type: String, value: JsonElement) = buildJsonObject { put("n", name); put("t", type); put("v", value) }
+}
+
+internal fun readDesktopImage(source: File): ByteArray {
+    require(source.isFile && source.length() in 1..DIY_MAX_ASSET_BYTES) { "Choose an image smaller than 8 MB." }
+    val bytes = source.inputStream().use { it.readNBytes(DIY_MAX_ASSET_BYTES.toInt() + 1) }
+    require(bytes.size.toLong() in 1..DIY_MAX_ASSET_BYTES) { "Choose an image smaller than 8 MB." }
+    validateDesktopImage(bytes)
+    return bytes
+}
+
+private fun validateDesktopImage(bytes: ByteArray) {
+    ImageIO.createImageInputStream(bytes.inputStream()).use { input ->
+        val readers = ImageIO.getImageReaders(input)
+        require(readers.hasNext()) { "Use a PNG, JPEG, GIF, or BMP image." }
+        val reader = readers.next()
+        try {
+            reader.input = input
+            val width = reader.getWidth(0)
+            val height = reader.getHeight(0)
+            require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= 32_000_000) {
+                "Choose an image up to 8192 pixels and 32 megapixels."
+            }
+            requireNotNull(reader.read(0)) { "Couldn't decode this image." }
+        } finally { reader.dispose() }
+    }
 }
 
 private fun PlayerCustomization.assets() = (diy.stickers.filter { it.kind == DiyStickerKind.IMAGE }.map { it.source } + icons.values.map { it.fileName }).toSet()

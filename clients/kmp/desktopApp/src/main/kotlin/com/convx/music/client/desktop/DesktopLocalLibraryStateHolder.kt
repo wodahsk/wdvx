@@ -112,7 +112,10 @@ internal class DesktopLocalLibraryStateHolder(
     fun renamePlaylist(id: String, name: String) = action { playlists.updatePlaylist(id, name, null) }
     fun deletePlaylist(id: String) = action {
         val removed = playlists.deletePlaylist(id)
-        if (removed) show(DesktopDestination.PLAYLISTS)
+        if (removed) {
+            media.setPlaylistCover(localPlaylistCoverId(id), null).join()
+            show(DesktopDestination.PLAYLISTS)
+        }
         removed
     }
     suspend fun saveCustomAlbum(id: String?, title: String, songs: List<CatalogId>): Boolean {
