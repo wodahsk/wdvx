@@ -28,15 +28,12 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.convx.music.catalog.CatalogEntry
 import com.convx.music.catalog.presentation.RemoteArtwork
-import com.convx.music.playback.PlaybackAlbum
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import org.koin.compose.koinInject
 import zone.ien.hig.CupertinoDropdownMenu
 import zone.ien.hig.ExperimentalCupertinoApi
 import zone.ien.hig.MenuItem
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
 
 @Composable
 internal fun DesktopArtistWordmark(name: String, artwork: DesktopDetailArtwork, color: Color, modifier: Modifier = Modifier) {
@@ -165,21 +162,15 @@ internal fun DesktopTabletDetailHeader(
                              media.setPlaylistCover(entry.id, null)
                          }) { Text("Use automatic cover") }
                      }
-                    dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
-                        val album = (entry as? CatalogEntry.Album)?.let { PlaybackAlbum(it.title, it.id.value) }
-                        downloads.enqueue(tracks.map { it.request.copy(album = album ?: it.request.album) })
+                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
+                         downloads.enqueueCatalogGroup(entry, tracks.map { it.request })
                         menu = false
                     }) { Text("Download") }
                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
                         controller.appendQueue(tracks.map { it.request }); menu = false
                     }) { Text("Add to queue") }
-                    dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
-                        val link = when (entry) {
-                            is CatalogEntry.Album -> "https://music.youtube.com/browse/${entry.id.value}"
-                            is CatalogEntry.Playlist -> "https://music.youtube.com/playlist?list=${entry.id.value}"
-                            else -> "https://music.youtube.com"
-                        }
-                        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(link), null)
+                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {
+                         entry.copyMusicLink()
                         menu = false
                     }) { Text("Copy link") }
                 }

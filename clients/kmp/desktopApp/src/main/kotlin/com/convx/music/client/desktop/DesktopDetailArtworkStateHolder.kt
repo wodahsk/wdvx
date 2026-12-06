@@ -54,9 +54,8 @@ internal class DesktopDetailArtworkStateHolder(
                     mutableState.value = mutableState.value.copy(album = album)
                 }
                 if (entry is CatalogEntry.Artist && signedIn) launch {
-                    val followed = withContext(Dispatchers.Default) { catalog.library(CatalogLibraryCollection.ARTISTS) }
-                    if (followed is CatalogResult.Success) mutableState.value = mutableState.value.copy(
-                        following = followed.value.entries.any { it.id == entry.id })
+                    val followed = withContext(Dispatchers.Default) { catalog.artistFollowing(entry.id) }
+                    if (followed != null) mutableState.value = mutableState.value.copy(following = followed)
                 }
                 val artist = optionalLookup { AppleMusicCatalog.artist(name) }
                 mutableState.value = mutableState.value.copy(artist = artist, backgroundRgb = artist?.hero?.bgColor ?: mutableState.value.backgroundRgb)
@@ -80,8 +79,7 @@ internal class DesktopDetailArtworkStateHolder(
         followRequest = scope.launch {
             val success = try {
                 withContext(Dispatchers.Default) {
-                    val channelId = innertube.getChannelId(id.value)
-                    innertube.subscribeChannel(channelId, following).getOrNull()?.status?.value in 200..299
+                    innertube.setArtistFollowing(id, following)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { false }
@@ -97,4 +95,20 @@ internal class DesktopDetailArtworkStateHolder(
         withContext(Dispatchers.IO) { block() }
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { null }
+}
+
+internal suspend fun MusicCatalogRepository.artistFollowing(id: CatalogId): Boolean? {
+    var token: String? = null
+    val seen = mutableSetOf<String>()
+    do {
+        val page = (library(CatalogLibraryCollection.ARTISTS, token) as? CatalogResult.Success)?.value ?: return null
+        if (page.entries.any { it.id == id }) return true
+        token = page.continuationToken
+    } while (token != null && seen.add(token))
+    return if (token == null) false else null
+}
+
+internal suspend fun InnertubeRepository.setArtistFollowing(id: CatalogId, following: Boolean): Boolean {
+    val channelId = getChannelId(id.value)
+    return channelId.isNotBlank() && subscribeChannel(channelId, following).getOrNull()?.status?.value in 200..299
 }

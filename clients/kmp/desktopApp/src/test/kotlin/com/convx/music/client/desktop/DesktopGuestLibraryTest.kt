@@ -102,7 +102,7 @@ class DesktopGuestLibraryTest {
     fun addsWholeLocalAlbumsInAlbumOrderEvenWhenTheDetailIsFiltered() = runBlocking {
         val folder = temporary.newFolder("music")
         val opening = DesktopLibraryTrack("opening", folder.resolve("first.wav").path, "Opening",
-            album = "Album", trackNumber = 1)
+            artists = listOf("Fixture Artist"), album = "Album", trackNumber = 1)
         val closing = opening.copy(id = "closing", filePath = folder.resolve("last.wav").path, title = "Closing", trackNumber = 2)
         val custom = DesktopCustomAlbum("reverse", "Reverse order", listOf(closing.playbackCatalogId(), opening.playbackCatalogId()))
         val database = buildMusicLibraryDatabase(Room.databaseBuilder<MusicLibraryDatabase>(temporary.root.resolve("library.db").path))
@@ -115,15 +115,26 @@ class DesktopGuestLibraryTest {
             val existing = assertNotNull(repo.createLocalPlaylist("Already here"))
             assertTrue(repo.addSongs(existing, listOf(closing.id)))
 
-            library.openGroup(DesktopLocalRoute.Album(assertNotNull(opening.albumGroupKey())))
+            val automaticRoute = DesktopLocalRoute.Album(assertNotNull(opening.albumGroupKey()))
+            val customRoute = DesktopLocalRoute.CustomAlbum(custom.id)
+            val automatic = library.groupContents(automaticRoute)
+            val customContents = library.groupContents(customRoute)
+            assertEquals(listOf(opening.id, closing.id), automatic.songs.map { it.libraryId })
+            assertEquals(listOf(closing.id, opening.id), customContents.songs.map { it.libraryId })
+            assertEquals(custom, customContents.customAlbum)
+            assertEquals(listOf(closing.id, opening.id),
+                library.groupContents(DesktopLocalRoute.Artist("fixture artist")).songs.map { it.libraryId })
+
+            library.openGroup(automaticRoute)
             library.search("Closing")
             val detail = withTimeout(5_000) { library.state.first { it.albumSelection != null && it.query == "Closing" } }
             assertEquals(listOf(closing.id), detail.songs.map { it.libraryId })
             assertEquals(existing, detail.playlists.single().id)
-            assertTrue(library.addToPlaylist(existing, assertNotNull(detail.albumSelection).songs))
+            assertEquals(automatic.songs, assertNotNull(detail.albumSelection).songs)
+            assertTrue(library.addToPlaylist(existing, automatic.songs))
             assertEquals(listOf(closing.id, opening.id, closing.id), repo.playlistSongIds(existing))
 
-            library.openGroup(DesktopLocalRoute.CustomAlbum(custom.id))
+            library.openGroup(customRoute)
             val edited = withTimeout(5_000) { library.state.first { it.albumSelection?.title == custom.title } }
             assertTrue(library.createPlaylistAndAdd("New mix", assertNotNull(edited.albumSelection).songs))
             val created = repo.observePlaylists(PlaylistOrder.NAME, false).first().single { it.name == "New mix" }

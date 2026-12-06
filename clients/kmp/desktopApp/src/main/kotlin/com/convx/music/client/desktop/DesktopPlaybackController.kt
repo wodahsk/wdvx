@@ -100,6 +100,18 @@ internal interface DesktopMusicController : PlaybackController {
     fun close()
 }
 
+internal fun DesktopMusicController.playCatalogSelection(tracks: List<CatalogEntry.Track>, shuffle: Boolean) {
+    if (tracks.isEmpty()) return
+    val current = playbackSnapshot.value.track
+    if (!shuffle && current != null && tracks.any { it.id.value == current.id && it.id.providerId == current.providerId }) {
+        togglePlayPause()
+        return
+    }
+    val requests = tracks.map { it.playbackRequest() }
+    setShuffleEnabled(shuffle)
+    playQueue(requests, if (shuffle) requests.indices.random() else 0)
+}
+
 internal class DesktopPlaybackController(
     private val streamResolver: AudioStreamResolver,
     private val playbackSettingsRepository: PlaybackSettingsRepository,

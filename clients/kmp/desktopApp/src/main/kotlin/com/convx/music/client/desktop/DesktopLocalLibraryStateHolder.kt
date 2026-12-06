@@ -28,6 +28,25 @@ internal data class DesktopLocalSong(
 
 internal data class DesktopPlaylistSelection(val title: String, val songs: List<DesktopLocalSong>)
 
+internal data class DesktopLocalGroupContents(val songs: List<DesktopLocalSong>, val customAlbum: DesktopCustomAlbum?)
+
+private fun DesktopMediaIndex.groupTracks(route: DesktopLocalRoute, customAlbum: DesktopCustomAlbum?): List<DesktopLibraryTrack> =
+    when (route) {
+        is DesktopLocalRoute.Album -> tracks.filter { it.albumGroupKey() == route.key }.albumPlaybackOrder()
+        is DesktopLocalRoute.CustomAlbum -> {
+            val available = customAlbumTracks()
+            customAlbum?.songs.orEmpty().mapNotNull(available::get)
+        }
+        is DesktopLocalRoute.Artist -> {
+            val artist = artistKey(route.name)
+            tracks.filter { track -> track.artists.any { artistKey(it) == artist } }
+        }
+        else -> emptyList()
+    }
+
+private fun DesktopMediaIndex.customAlbum(route: DesktopLocalRoute): DesktopCustomAlbum? =
+    (route as? DesktopLocalRoute.CustomAlbum)?.let { album -> customAlbums.firstOrNull { it.id == album.id } }
+
 private fun DesktopLibraryTrack.toLocalSong(favourites: Set<CatalogId>): DesktopLocalSong {
     val playback = request()
     val artwork = artworkPath?.let { java.io.File(it).toURI().toString() } ?: playback.artworkUrl
@@ -93,6 +112,13 @@ internal class DesktopLocalLibraryStateHolder(
 
     fun search(value: String) { query.value = value }
     fun openGroup(route: DesktopLocalRoute) = open(route)
+    fun groupContents(route: DesktopLocalRoute): DesktopLocalGroupContents {
+        val index = media.state.value.index
+        val album = index.customAlbum(route)
+        val favorites = index.favoriteCatalogIds()
+        return DesktopLocalGroupContents(index.groupTracks(route, album).map { it.toLocalSong(favorites) }, album)
+    }
+
     private fun openCustomAlbum(id: String) {
         show(DesktopDestination.ALBUMS)
         open(DesktopLocalRoute.CustomAlbum(id))
@@ -186,19 +212,10 @@ internal class DesktopLocalLibraryStateHolder(
     private fun buildPage(media: DesktopMediaLibraryState, nav: LocalNavigation, query: String, playlists: List<PlaylistSummary>, entries: List<PlaylistTrack>, error: String?): DesktopLocalLibraryPage {
         val all = media.index.tracks
         val collection = (nav.route as? DesktopLocalRoute.Collection)?.destination
-        val customAlbum = (nav.route as? DesktopLocalRoute.CustomAlbum)?.let { route ->
-            media.index.customAlbums.firstOrNull { it.id == route.id }
-        }
+        val customAlbum = media.index.customAlbum(nav.route)
         val rootSongs = when (val route = nav.route) {
-            is DesktopLocalRoute.Album -> all.filter { it.albumGroupKey() == route.key }.albumPlaybackOrder()
-            is DesktopLocalRoute.CustomAlbum -> {
-                val tracks = media.index.customAlbumTracks()
-                customAlbum?.songs.orEmpty().mapNotNull(tracks::get)
-            }
-            is DesktopLocalRoute.Artist -> {
-                val artist = artistKey(route.name)
-                all.filter { track -> track.artists.any { artistKey(it) == artist } }
-            }
+            is DesktopLocalRoute.Album, is DesktopLocalRoute.CustomAlbum, is DesktopLocalRoute.Artist ->
+                media.index.groupTracks(route, customAlbum)
             is DesktopLocalRoute.Playlist -> emptyList()
             is DesktopLocalRoute.Folder -> all.filter { java.nio.file.Path.of(it.filePath).startsWith(java.nio.file.Path.of(route.path)) }
             is DesktopLocalRoute.Collection -> when (route.destination) {

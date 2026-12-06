@@ -20,6 +20,8 @@ Albums with metadata in local files or downloads appear automatically under **Fr
 
 Open an album and choose **Add to Playlist…** to append its tracks in album order to an existing playlist or a new one. For catalogue albums, find the action in **More options**. Local albums go to playlists on this computer. Catalogue albums go to local playlists when signed out and to editable YouTube Music playlists when signed in.
 
+Right-click an album or artist to use the same actions as on its detail page without opening it. This includes adding an entire album to a playlist and editing or deleting your own albums.
+
 In **Library → Artists**, you can browse the artists from your local and downloaded tracks without signing in. The list updates as you download or import music in the app. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
 
 Star an artist to place them in **Favourite artists** at the top of **Artists**.

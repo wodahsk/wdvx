@@ -67,7 +67,7 @@ internal fun DesktopCatalogPage(
     onSignIn: () -> Unit,
     onSetSaved: (CatalogId, Boolean, Boolean) -> Unit,
     onAddToPlaylist: (CatalogEntry.Track) -> Unit,
-    onAddAlbumToPlaylist: (CatalogEntry.Album, List<CatalogEntry.Track>) -> Unit,
+    groupActions: DesktopCatalogGroupActions,
     modifier: Modifier = Modifier,
     showPageHeader: Boolean = true,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
@@ -136,7 +136,7 @@ internal fun DesktopCatalogPage(
                     onAbout = { scope.launch { list.animateScrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } }, onSignIn = onSignIn,
                      contentGutter = gutter, playlistComplete = !state.isLoading && state.continuationToken == null,
                      onAddAlbumToPlaylist = if (entry is CatalogEntry.Album && !state.isLoading && tracks.isNotEmpty()) {
-                         { onAddAlbumToPlaylist(entry, state.sections.flatMap { it.entries.filterIsInstance<CatalogEntry.Track>() }) }
+                         { groupActions.addAlbumToPlaylist(entry, state.sections.flatMap { it.entries.filterIsInstance<CatalogEntry.Track>() }) }
                      } else null)
                 else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(destination.title, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
@@ -200,7 +200,7 @@ internal fun DesktopCatalogPage(
                 state.sections.filter { section -> section.entries.any { it !is CatalogEntry.Track } }.forEachIndexed { index, section ->
                     item(key = "related:$index:${section.id}") {
                         CatalogShelf(section, tracks, playingId, isPlaying, library, signedIn, onTrackSelected,
-                             onEntrySelected, onSetSaved, onAddToPlaylist, false)
+                              onEntrySelected, onSetSaved, onAddToPlaylist, groupActions, false)
                     }
                 }
             } else if (!accountRequired) {
@@ -237,7 +237,7 @@ internal fun DesktopCatalogPage(
                         }
                     } else item(key = "shelf:$sectionIndex:${section.id}") {
                         CatalogShelf(section.copy(entries = entries), tracks, playingId, isPlaying, library, signedIn,
-                             onTrackSelected, onEntrySelected, onSetSaved, onAddToPlaylist,
+                              onTrackSelected, onEntrySelected, onSetSaved, onAddToPlaylist, groupActions,
                             featured = isHome && section.id.startsWith("home-extra-0-"),
                             songsPerColumn = if (entry is CatalogEntry.Artist) 3 else 4,
                             editorial = destination == DesktopDestination.EXPLORE && sectionIndex == 0)
@@ -282,6 +282,7 @@ private fun CatalogShelf(
     section: CatalogSection, tracks: List<DesktopTrack>, playingId: String?, isPlaying: Boolean,
     library: CatalogLibraryActionState, signedIn: Boolean, onTrack: (String) -> Unit, onEntry: (CatalogEntry) -> Unit,
     onSetSaved: (CatalogId, Boolean, Boolean) -> Unit, onPlaylist: (CatalogEntry.Track) -> Unit,
+    groupActions: DesktopCatalogGroupActions,
     featured: Boolean, songsPerColumn: Int = 4, editorial: Boolean = false,
 ) {
     val list = rememberLazyListState()
@@ -310,10 +311,12 @@ private fun CatalogShelf(
                     }
                 } else {
                     val item = group.first()
-                     CatalogArtworkCard(item, featured, playingId == item.id.value && isPlaying, editorial, adaptiveWidth,
-                         allowAlbumFavourite = !signedIn) {
-                        if (item is CatalogEntry.Track) onTrack(item.id.value) else onEntry(item)
-                    }
+                     DesktopCatalogGroupMenu(item, groupActions) { onContextMenu ->
+                         CatalogArtworkCard(item, featured, playingId == item.id.value && isPlaying, editorial, adaptiveWidth,
+                             allowAlbumFavourite = !signedIn, onContextMenu = onContextMenu) {
+                             if (item is CatalogEntry.Track) onTrack(item.id.value) else onEntry(item)
+                         }
+                     }
                 }
             }
         }
@@ -324,7 +327,8 @@ private fun CatalogShelf(
 @Composable
 private fun CatalogArtworkCard(
     entry: CatalogEntry, featured: Boolean, playing: Boolean, editorial: Boolean = false,
-    adaptiveWidth: androidx.compose.ui.unit.Dp? = null, allowAlbumFavourite: Boolean = false, onClick: () -> Unit,
+    adaptiveWidth: androidx.compose.ui.unit.Dp? = null, allowAlbumFavourite: Boolean = false,
+    onContextMenu: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val palette = desktopPalette()
     val artist = entry is CatalogEntry.Artist
@@ -338,7 +342,8 @@ private fun CatalogArtworkCard(
         is CatalogEntry.Playlist -> entry.description.orEmpty()
         is CatalogEntry.Browse -> ""
     }
-    Column(Modifier.width(width).desktopInteractive(scale = .985f, onClick = onClick), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.width(width).desktopInteractive(scale = .985f, onContextMenu = onContextMenu, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (editorial) {
             Text(entry.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = palette.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

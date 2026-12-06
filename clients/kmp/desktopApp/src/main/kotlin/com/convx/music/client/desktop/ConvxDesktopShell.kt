@@ -342,7 +342,7 @@ private fun DesktopWorkspace(
     var forwardStack by remember { mutableStateOf(emptyList<DesktopDestination>()) }
     val query = searchState.query
     var pendingLocalPlaylist by remember { mutableStateOf<String?>(null) }
-    var localPlaylistSelection by remember { mutableStateOf<DesktopPlaylistSelection?>(null) }
+    var libraryDialog by remember { mutableStateOf<DesktopLibraryDialog?>(null) }
     var showSignIn by remember { mutableStateOf(false) }
     var sidePanel by remember { mutableStateOf(DesktopSidePanel.NONE) }
     val backdrop = rememberLayerBackdrop()
@@ -352,6 +352,11 @@ private fun DesktopWorkspace(
                 val saved = if (signedIn) libraryState.savedOverrides[track.id] ?: track.isInLibrary else track.id in guestFavorites
                 track.copy(isInLibrary = saved).toDesktopTrack(index)
             }
+    }
+    fun openLibraryDialog(dialog: DesktopLibraryDialog) { libraryDialog = dialog }
+    val catalogGroupActions = DesktopCatalogGroupActions(signedIn, catalog::openEntry, { showSignIn = true }) { album, songs ->
+        if (signedIn) playlistActions.openPicker(album, songs)
+        else openLibraryDialog(DesktopLibraryDialog.AddToPlaylist(DesktopPlaylistSelection(album.title, songs.map { it.toLocalSong() })))
     }
     fun navigate(next: DesktopDestination) {
         if (next == destination) return
@@ -509,29 +514,23 @@ private fun DesktopWorkspace(
                         onEntrySelected = catalog::openEntry, onBack = ::back, onLoadMore = catalog::loadMore, onSignInRequested = { showSignIn = true },
                         onSearchFilterSelected = { search.submit(); catalog.search(query, it, immediately = true) },
                         onHomeFilterSelected = catalog::selectHomeFilter, onRetry = ::reload,
-                        onPlaySelection = { selection, shuffle ->
-                            val requests = selection.mapIndexed { index, track -> track.toDesktopTrack(index).request }
-                            if (!shuffle && selection.any { it.id.value == nowPlaying.trackId }) playbackController.togglePlayPause()
-                            else if (requests.isNotEmpty()) {
-                                playbackController.setShuffleEnabled(shuffle)
-                                playbackController.playQueue(requests, if (shuffle) requests.indices.random() else 0)
-                            }
-                        },
-                        onSetTrackSaved = libraryActions::setSaved,
-                         onAddTrackToPlaylist = { track ->
-                             if (signedIn) playlistActions.openPicker(track)
-                             else localPlaylistSelection = DesktopPlaylistSelection(track.title, listOf(track.toLocalSong()))
+                         onPlaySelection = playbackController::playCatalogSelection,
+                         onSetTrackSaved = libraryActions::setSaved,
+                          onAddTrackToPlaylist = { track ->
+                              if (signedIn) playlistActions.openPicker(track)
+                              else openLibraryDialog(DesktopLibraryDialog.AddToPlaylist(DesktopPlaylistSelection(track.title, listOf(track.toLocalSong()))))
                           },
-                         onAddAlbumToPlaylist = { album, selection ->
-                             if (signedIn) playlistActions.openPicker(album, selection)
-                             else localPlaylistSelection = DesktopPlaylistSelection(album.title, selection.map { it.toLocalSong() })
-                         },
+                         catalogGroupActions = catalogGroupActions, onLibraryDialog = ::openLibraryDialog,
                         contentInset = 64.dp,
                         modifier = Modifier.fillMaxSize(),
                         localPages = if (localScope || (localGroupVisible && page.destination == destination)) localPages else null,
                         libraryShelf = if (page.catalog.currentEntry == null) when (page.destination) {
-                            DesktopDestination.ALBUMS -> { { list, columns -> list.desktopAlbumShelves(mediaState.index, groups, localPages, columns, catalog::openEntry) } }
-                            DesktopDestination.ARTISTS -> { { list, columns -> list.desktopArtistShelves(groups, localPages, columns) } }
+                             DesktopDestination.ALBUMS -> { { list, columns ->
+                                 list.desktopAlbumShelves(mediaState.index, groups, localPages, columns, ::openLibraryDialog, catalogGroupActions)
+                             } }
+                             DesktopDestination.ARTISTS -> { { list, columns ->
+                                 list.desktopArtistShelves(groups, localPages, columns, ::openLibraryDialog)
+                             } }
                             else -> null
                         } else null,
                         search = search,
@@ -576,10 +575,8 @@ private fun DesktopWorkspace(
         }
         if (playlistState.isPickerVisible) DesktopPlaylistPickerDialog(playlistState, playlistActions::dismissPicker,
             playlistActions::addToPlaylist, playlistActions::createPlaylistAndAdd, playlistActions::loadMorePlaylists, playlistActions::retryPlaylists)
-         localPlaylistSelection?.let { selection ->
-             LocalPlaylistPicker(localPlaylists, selection.title, { localPlaylistSelection = null },
-                 onSelect = { localPages.addToPlaylist(it, selection.songs) },
-                 onCreate = { localPages.createPlaylistAndAdd(it, selection.songs) })
+         libraryDialog?.let { dialog ->
+             DesktopLibraryDialogContent(dialog, localPages, mediaState.index, localPlaylists) { libraryDialog = null }
         }
         if (showSignIn) DesktopSignInDialog(account.isWorking, account.message,
             { cookie, visitor, sync -> accountHolder.completeWebSignIn(cookie, visitor, sync) }, accountHolder::clearMessage,
@@ -1085,7 +1082,8 @@ private fun DesktopPage(
     onSignInRequested: () -> Unit,
     onSetTrackSaved: (CatalogId, Boolean, Boolean) -> Unit,
     onAddTrackToPlaylist: (CatalogEntry.Track) -> Unit,
-    onAddAlbumToPlaylist: (CatalogEntry.Album, List<CatalogEntry.Track>) -> Unit,
+    catalogGroupActions: DesktopCatalogGroupActions,
+    onLibraryDialog: (DesktopLibraryDialog) -> Unit,
     onSearchFilterSelected: (CatalogSearchFilter) -> Unit,
     onHomeFilterSelected: (CatalogEntry.Browse?) -> Unit,
     onRetry: () -> Unit,
@@ -1111,7 +1109,8 @@ private fun DesktopPage(
         }) + searchState.landing,
     ) else catalogState
     val content: @Composable () -> Unit = {
-    if (localPages != null) DesktopLocalLibraryScreen(localPages, Modifier.fillMaxSize(), showSearchHeader = !searchRoot, topInset = if (searchRoot) 0.dp else contentInset)
+    if (localPages != null) DesktopLocalLibraryScreen(localPages, onLibraryDialog, Modifier.fillMaxSize(),
+        showSearchHeader = !searchRoot, topInset = if (searchRoot) 0.dp else contentInset)
     else DesktopCatalogPage(
         destination = destination, state = pageState, tracks = tracks,
         playingId = playbackTrackId, isPlaying = playbackIsPlaying, signedIn = isSignedIn,
@@ -1119,13 +1118,13 @@ private fun DesktopPage(
         onPlaySelection = onPlaySelection, onSearchFilterSelected = onSearchFilterSelected,
         onHomeFilterSelected = onHomeFilterSelected, onLoadMore = onLoadMore, onRetry = onRetry,
          onSignIn = onSignInRequested, onSetSaved = onSetTrackSaved, onAddToPlaylist = onAddTrackToPlaylist,
-         onAddAlbumToPlaylist = onAddAlbumToPlaylist,
+         groupActions = catalogGroupActions,
         modifier = Modifier.fillMaxSize(), showPageHeader = !searchRoot, topInset = if (searchRoot) 0.dp else contentInset,
         libraryShelf = libraryShelf,
     )
     }
     if (searchRoot) DesktopSearchPage(search, catalogState.searchFilter, onSearchSubmit, onSearchFilterSelected,
-        onSuggestedEntry, modifier, results = content)
+         onSuggestedEntry, catalogGroupActions, modifier, results = content)
     else Box(modifier) { content() }
 }
 

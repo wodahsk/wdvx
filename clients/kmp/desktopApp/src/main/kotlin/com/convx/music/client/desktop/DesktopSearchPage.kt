@@ -38,6 +38,7 @@ internal fun DesktopSearchPage(
     onSubmit: (String) -> Unit,
     onFilter: (CatalogSearchFilter) -> Unit,
     onSuggestedEntry: (CatalogEntry) -> Unit,
+    groupActions: DesktopCatalogGroupActions,
     modifier: Modifier = Modifier,
     results: @Composable () -> Unit,
 ) {
@@ -87,14 +88,17 @@ internal fun DesktopSearchPage(
                     }
                 }
                 items(state.suggestedEntries, key = { "entry:${it.id}" }) { entry ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-                        .desktopInteractive(scale = 1f, hoverColor = palette.accent.copy(alpha = .2f)) { onSuggestedEntry(entry) }
-                        .padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        com.convx.music.catalog.presentation.RemoteArtwork(entry.artworkUrls.firstOrNull(), Modifier.size(42.dp)
-                            .clip(if (entry is CatalogEntry.Artist) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(4.dp)))
-                        Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(entry.title, fontSize = 13.sp, maxLines = 1)
-                            Text(when (entry) { is CatalogEntry.Track -> "Song \u00B7 " + entry.artists.joinToString { it.name }; is CatalogEntry.Artist -> "Artist"; is CatalogEntry.Album -> "Album"; is CatalogEntry.Playlist -> "Playlist"; else -> "Browse" }, color = palette.muted, fontSize = 12.sp, maxLines = 1)
+                    DesktopCatalogGroupMenu(entry, groupActions) { onContextMenu ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+                            .desktopInteractive(scale = 1f, hoverColor = palette.accent.copy(alpha = .2f),
+                                onContextMenu = onContextMenu) { onSuggestedEntry(entry) }
+                            .padding(horizontal = 6.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            com.convx.music.catalog.presentation.RemoteArtwork(entry.artworkUrls.firstOrNull(), Modifier.size(42.dp)
+                                .clip(if (entry is CatalogEntry.Artist) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(4.dp)))
+                            Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(entry.title, fontSize = 13.sp, maxLines = 1)
+                                Text(when (entry) { is CatalogEntry.Track -> "Song \u00B7 " + entry.artists.joinToString { it.name }; is CatalogEntry.Artist -> "Artist"; is CatalogEntry.Album -> "Album"; is CatalogEntry.Playlist -> "Playlist"; else -> "Browse" }, color = palette.muted, fontSize = 12.sp, maxLines = 1)
+                            }
                         }
                     }
                 }
