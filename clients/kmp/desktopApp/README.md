@@ -4,7 +4,7 @@ A music player for Linux and Windows, based on [Convx](https://github.com/cosmic
 
 To move the window, drag the **wdvx** name in the sidebar or an empty area of the top bar.
 
-Playlist covers automatically use up to four different track covers. Open a playlist and choose **Choose cover…** to use an image from your computer. **Use automatic cover** restores the collage. Custom covers are stored on this computer.
+Playlist covers automatically use the first four different covers found in playlist order. Repeated covers are skipped, and adding, removing, or moving tracks updates the collage. Open a playlist and choose **Choose cover…** to use an image from your computer. **Use automatic cover** restores the collage. Custom covers are stored on this computer.
 
 You can save songs and albums on this computer without a YouTube account by clicking the star. Songs appear in **Favourite Songs**, and albums appear in **Albums**. To make a playlist, choose **New playlist** in **All Playlists**. You can also use **Add to Playlist** in a song's menu to create a playlist and add the track in one step. Playing catalog tracks still requires an internet connection unless you have downloaded them.
 
@@ -16,7 +16,7 @@ You can save songs and albums on this computer without a YouTube account by clic
 
 Use **Edit album** to change its name or tracks. **Delete album** removes the album and keeps the music files on your computer. Previously created albums remain available under **My albums**.
 
-Albums with metadata in local files or downloads appear automatically under **From your music**. wdvx uses file tags and, when online, checks the catalog for missing album details on YouTube Music downloads. Star an album to place it in **Favourite albums** at the top.
+Albums with metadata in local files or downloads appear automatically under **From your music**. Tracks follow the catalogue album order or the disc and track numbers in the file tags. When order metadata is missing, tracks are sorted by title. Star an album to place it in **Favourite albums** at the top.
 
 In **Library → Artists**, you can browse the artists from your local and downloaded tracks without signing in. The list updates as you download or import music in the app. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
 
@@ -24,7 +24,7 @@ Star an artist to place them in **Favourite artists** at the top of **Artists**.
 
 The **Albums** and **Artists** tabs wrap into rows as you resize the window. Scroll down to see the rest of your library.
 
-When signed out, **History** shows local and streamed tracks recently played on this computer. **Charts** shows plays and time listened for local songs, artists, and albums, including downloads. Album totals add up the plays and time of their member tracks. Earlier play counts carry over; listening time is measured from v0.2.0 onward. Charts work in **Local mode** and stay on this computer.
+**History** shows the local date and time for tracks played on this computer. **Charts** shows plays, listening time in minutes, and counts of songs, artists, and albums listened to. Switch between **All time**, **This week**, **This month**, and **This year**. The week starts on Monday. Earlier totals are still available under **All time**; calendar-period data is recorded from v0.3.0 onward. Charts work in **Local mode** and stay on this computer.
 
 ### Audio converter
 

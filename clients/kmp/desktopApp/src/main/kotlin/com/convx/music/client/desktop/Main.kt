@@ -108,7 +108,13 @@ private val desktopHostModule = module {
         File(desktopLibraryDatabasePath()).parentFile.resolve("media-artwork"), get()) }
     single {
         val innertube = get<com.music.innertube.InnertubeRepository>()
-        DesktopDownloadManager(get(), get(), File(System.getProperty("user.home"), "Music/Convx/Downloads")) { ids ->
+        val catalog = get<com.convx.music.catalog.MusicCatalogRepository>()
+        DesktopDownloadManager(get(), get(), File(System.getProperty("user.home"), "Music/Convx/Downloads"), lookupAlbumOrder = { id ->
+            when (val page = catalog.album(id)) {
+                is com.convx.music.catalog.CatalogResult.Success -> page.value.tracks.mapIndexed { position, track -> track.id to position + 1 }.toMap()
+                is com.convx.music.catalog.CatalogResult.Failure -> null
+            }
+        }) { ids ->
             innertube.queue(videoIds = ids).map { songs ->
                 songs.mapNotNull { song -> song.album?.let { song.id to PlaybackAlbum(it.name, it.id) } }.toMap()
             }

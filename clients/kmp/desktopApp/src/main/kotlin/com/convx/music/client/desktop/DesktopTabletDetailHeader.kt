@@ -65,6 +65,7 @@ internal fun DesktopTabletDetailHeader(
     onAbout: () -> Unit,
     onSignIn: () -> Unit,
     contentGutter: Dp = 40.dp,
+    playlistComplete: Boolean = false,
 ) {
     val palette = desktopPalette()
     val controller: DesktopMusicController = koinInject()
@@ -109,7 +110,8 @@ internal fun DesktopTabletDetailHeader(
          val coverModifier = Modifier.size(coverSize).shadow(18.dp, shape)
          if (entry is CatalogEntry.Playlist) {
              val trackArt = remember(tracks) { tracks.asSequence().map { it.artworkUrl }.playlistCoverTiles() }
-             DesktopCatalogPlaylistCover(entry, coverModifier, shape, trackArt = trackArt)
+             DesktopCatalogPlaylistCover(entry, coverModifier, shape,
+                 trackArt = trackArt.takeIf { it.isNotEmpty() || playlistComplete }, trackArtComplete = playlistComplete)
          } else RemoteArtwork(image, coverModifier.clip(shape).background(palette.surface))
         Column(Modifier.weight(1f).heightIn(min = coverSize), verticalArrangement = Arrangement.Center) {
         Text(entry.title, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp,

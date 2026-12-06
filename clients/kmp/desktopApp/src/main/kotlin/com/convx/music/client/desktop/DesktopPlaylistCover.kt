@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
@@ -28,6 +29,9 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.compose.koinInject
+import java.io.File
+import java.net.URI
+import java.security.MessageDigest
 
 internal fun localPlaylistCoverId(id: String) = CatalogId("local", id)
 
@@ -36,7 +40,38 @@ internal fun CatalogId.playlistCoverKey() = "$providerId\u0000$value"
 internal val playlistCoverFormats = listOf("png", "jpg", "jpeg", "gif", "bmp")
 
 internal fun Sequence<String?>.playlistCoverTiles(): List<String> =
-    filterNotNull().filter(String::isNotBlank).distinct().take(4).toList()
+    filterNotNull().filter(String::isNotBlank).distinct().distinctBy(::coverIdentity).take(4).toList()
+
+private fun coverIdentity(path: String): String {
+    val uri = runCatching { URI(path) }.getOrNull()
+    val host = uri?.host?.lowercase().orEmpty()
+    if (host.endsWith(".googleusercontent.com") || host == "yt3.ggpht.com") {
+        return "$host${uri?.path.orEmpty().replace(googleRendition, "")}"
+    }
+    if (host == "i.ytimg.com" || host == "img.youtube.com") {
+        videoRendition.matchEntire(uri?.path.orEmpty())?.let { return "youtube:${it.groupValues[1]}" }
+    }
+    if (path.startsWith("file:", ignoreCase = true) || host.isEmpty() && uri?.scheme == null) {
+        return runCatching {
+            val file = if (uri?.scheme.equals("file", ignoreCase = true)) File(uri) else File(path)
+            if (!file.isFile || file.length() !in 1..8L * 1024 * 1024) return@runCatching path
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered().use { input ->
+                val buffer = ByteArray(8192)
+                var count = input.read(buffer)
+                while (count > 0) {
+                    digest.update(buffer, 0, count)
+                    count = input.read(buffer)
+                }
+            }
+            "image:${digest.digest().joinToString("") { "%02x".format(it) }}"
+        }.getOrDefault(path)
+    }
+    return path
+}
+
+private val googleRendition = Regex("=(?:w\\d+-h\\d+|s\\d+)[^/]*$")
+private val videoRendition = Regex("/vi(?:_webp)?/([^/]+)/(?:maxresdefault|sddefault|hqdefault|mqdefault|default)\\.(?:jpg|webp)")
 
 /** Only visible catalog cards request tracks; the sidebar reuses their previews. */
 internal class DesktopPlaylistPreviews(private val catalog: MusicCatalogRepository) {
@@ -48,18 +83,31 @@ internal class DesktopPlaylistPreviews(private val catalog: MusicCatalogReposito
         mutable.update { current -> ((current - id) + (id to urls)).entries.toList().takeLast(128).associate { it.toPair() } }
     }
 
-    suspend fun load(id: CatalogId) = requests.withPermit {
-        if (id in artwork.value) return@withPermit
+    suspend fun load(id: CatalogId, refresh: Boolean = false) = requests.withPermit {
+        if (!refresh && id in artwork.value) return@withPermit
         val result = try {
-            withTimeoutOrNull(12_000) { withContext(Dispatchers.IO) { catalog.playlist(id) } }
+            withTimeoutOrNull(12_000) { withContext(Dispatchers.IO) { readTiles(id) } }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
-        if (result is CatalogResult.Success && id !in artwork.value) {
-            rememberArtwork(id, result.value.tracks.asSequence().map { it.artworkUrls.firstOrNull() }.playlistCoverTiles())
+        if (result != null && (refresh || id !in artwork.value)) {
+            rememberArtwork(id, result)
         }
+    }
+
+    private suspend fun readTiles(id: CatalogId): List<String>? {
+        val first = (catalog.playlist(id) as? CatalogResult.Success)?.value ?: return null
+        var tiles = first.tracks.asSequence().map { it.artworkUrls.firstOrNull() }.playlistCoverTiles()
+        var token = first.continuationToken
+        val seen = mutableSetOf<String>()
+        while (tiles.size < 4 && token != null && seen.add(token)) {
+            val next = (catalog.playlistContinuation(id, token) as? CatalogResult.Success)?.value ?: break
+            tiles = (tiles.asSequence() + next.tracks.asSequence().map { it.artworkUrls.firstOrNull() }).playlistCoverTiles()
+            token = next.continuationToken
+        }
+        return tiles
     }
 }
 
@@ -75,7 +123,10 @@ internal fun rememberPlaylistCover(id: CatalogId): String? {
 @Composable
 internal fun DesktopLocalPlaylistCover(id: String, modifier: Modifier, fallback: String? = null) {
     val repository: PlaylistRepository = koinInject()
-    val tiles by remember(repository, id) { repository.observePlaylistCoverArt(id).distinctUntilChanged() }
+    val tiles by remember(repository, id) {
+        repository.observePlaylistCoverArt(id).map { it.asSequence().playlistCoverTiles() }
+            .flowOn(Dispatchers.IO).distinctUntilChanged()
+    }
         .collectAsState(emptyList())
     PlaylistCover(tiles, rememberPlaylistCover(localPlaylistCoverId(id)), fallback, modifier, RoundedCornerShape(8.dp))
 }
@@ -86,6 +137,7 @@ internal fun DesktopCatalogPlaylistCover(
     modifier: Modifier,
     shape: Shape = RoundedCornerShape(8.dp),
     trackArt: List<String>? = null,
+    trackArtComplete: Boolean = false,
     loadPreview: Boolean = false,
 ) {
     val previews: DesktopPlaylistPreviews = koinInject()
@@ -93,11 +145,13 @@ internal fun DesktopCatalogPlaylistCover(
     val cached by remember(previews, entry.id) {
         previews.artwork.map { it[entry.id].orEmpty() }.distinctUntilChanged()
     }.collectAsState(emptyList())
-    LaunchedEffect(entry.id, trackArt, loadPreview, custom) {
-        if (!trackArt.isNullOrEmpty()) previews.rememberArtwork(entry.id, trackArt)
-        else if (loadPreview && custom == null) previews.load(entry.id)
+    val hasCover = trackArt != null && (trackArtComplete || trackArt.size >= 4)
+    LaunchedEffect(entry.id, trackArt, hasCover, loadPreview, custom) {
+        if (hasCover) previews.rememberArtwork(entry.id, trackArt.orEmpty())
+        else if ((loadPreview || trackArt != null) && custom == null) previews.load(entry.id)
     }
-    PlaylistCover(trackArt?.takeIf { it.isNotEmpty() } ?: cached, custom, entry.artworkUrls.firstOrNull(), modifier, shape)
+    val tiles = if (hasCover) trackArt.orEmpty() else cached.ifEmpty { trackArt.orEmpty() }
+    PlaylistCover(tiles, custom, entry.artworkUrls.firstOrNull(), modifier, shape)
 }
 
 @Composable

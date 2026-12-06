@@ -35,6 +35,7 @@ data class CatalogPlaylistActionState(
     val pendingPlaylistIds: Set<CatalogId> = emptySet(),
     val isCreatingPlaylist: Boolean = false,
     val message: String? = null,
+    val updatedPlaylistId: CatalogId? = null,
 ) {
     val isPickerVisible: Boolean get() = selectedTrack != null
 }
@@ -116,6 +117,7 @@ class CatalogPlaylistActionStateHolder(
                     selectedTrack = latest.selectedTrack?.takeUnless { it.id == track.id },
                     pendingPlaylistIds = pending,
                     message = "Added to ${playlist.title}.",
+                    updatedPlaylistId = playlist.id,
                 )
                 is MusicLibraryMutationResult.Failure -> latest.copy(
                     pendingPlaylistIds = pending,

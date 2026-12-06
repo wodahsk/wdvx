@@ -11,15 +11,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nucleusframework.macoscompose.components.SegmentedControl
+import java.util.Locale
 
-internal fun LazyListScope.listeningChartItems(stats: DesktopListeningStats, category: Int, select: (Int) -> Unit) {
+internal fun LazyListScope.listeningChartItems(
+    stats: DesktopListeningStats,
+    period: DesktopListeningPeriod,
+    selectPeriod: (DesktopListeningPeriod) -> Unit,
+    category: Int,
+    select: (Int) -> Unit,
+) {
     item(key = "chart-overview") {
         Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Listening on this device", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            SegmentedControl(
+                options = DesktopListeningPeriod.entries.map { it.label },
+                selectedIndex = period.ordinal,
+                onSelectedIndexChange = { selectPeriod(DesktopListeningPeriod.entries[it]) },
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ChartTotal("Plays", stats.plays.toString())
                 ChartTotal("Time listened", listeningDuration(stats.listenedMillis))
                 ChartTotal("Songs played", stats.songs.size.toString())
+                ChartTotal("Artists listened to", stats.artists.size.toString())
+                ChartTotal("Albums listened to", stats.albums.size.toString())
             }
             SegmentedControl(listOf("Songs", "Artists", "Albums"), category, select)
         }
@@ -55,9 +69,4 @@ private fun ChartTotal(label: String, value: String) {
     }
 }
 
-private fun listeningDuration(millis: Long): String {
-    val seconds = millis / 1000
-    return if (seconds >= 3600) "${seconds / 3600} h ${(seconds / 60) % 60} min"
-        else if (seconds >= 60) "${seconds / 60} min ${seconds % 60} s"
-        else "$seconds s"
-}
+internal fun listeningDuration(millis: Long): String = String.format(Locale.getDefault(), "%.1f min", millis / 60_000.0)

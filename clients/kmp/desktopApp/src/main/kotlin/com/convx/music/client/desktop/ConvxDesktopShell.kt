@@ -317,6 +317,10 @@ private fun DesktopWorkspace(
     val libraryState by libraryActions.state.collectAsState()
     val playlistActions = koinInject<CatalogPlaylistActionStateHolder>()
     val playlistState by playlistActions.state.collectAsState()
+    val playlistPreviews: DesktopPlaylistPreviews = koinInject()
+    LaunchedEffect(playlistState.updatedPlaylistId, preferences.localMode) {
+        if (!preferences.localMode) playlistState.updatedPlaylistId?.let { playlistPreviews.load(it, refresh = true) }
+    }
     val accountHolder = koinInject<MusicAccountStateHolder>()
     val account by accountHolder.state.collectAsState()
     val signedIn = account.account is MusicAccountState.SignedIn

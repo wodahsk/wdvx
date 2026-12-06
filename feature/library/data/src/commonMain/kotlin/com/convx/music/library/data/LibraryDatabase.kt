@@ -156,7 +156,6 @@ interface MusicLibraryDao {
         WHERE entry.playlistId = :playlistId AND LENGTH(TRIM(track.thumbnailUrl)) > 0
         GROUP BY track.thumbnailUrl
         ORDER BY MIN(entry.position), MIN(entry.id)
-        LIMIT 4
         """,
     )
     fun observePlaylistCoverArt(playlistId: String): Flow<List<String>>

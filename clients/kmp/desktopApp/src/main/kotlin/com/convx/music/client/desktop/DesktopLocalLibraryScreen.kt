@@ -46,6 +46,7 @@ import org.koin.compose.koinInject
 import java.awt.EventQueue
 import java.awt.KeyboardFocusManager
 import java.io.File
+import java.time.LocalDate
 import javax.swing.JFileChooser
 
 @Composable
@@ -68,6 +69,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
     var editingAlbum by remember(page.route) { mutableStateOf(false) }
     var deletingAlbum by remember { mutableStateOf<DesktopCustomAlbum?>(null) }
     var chartCategory by remember { mutableStateOf(0) }
+    var chartPeriod by remember { mutableStateOf(DesktopListeningPeriod.ALL_TIME) }
     val playlistId = (page.route as? DesktopLocalRoute.Playlist)?.id
     fun play(index: Int, shuffle: Boolean = false) {
         val songs = page.songs.map { it.track }
@@ -89,6 +91,13 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
     val list = rememberLazyListState()
     val collection = (page.route as? DesktopLocalRoute.Collection)?.destination
     val detail = page.route !is DesktopLocalRoute.Collection
+    val stats = if (collection == DesktopDestination.CHARTS) {
+        val index = page.media.index
+        val today = LocalDate.now()
+        remember(index.tracks, index.customAlbums, index.listeningDays, chartPeriod, today) {
+            index.listeningStats(chartPeriod, today)
+        }
+    } else null
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = libraryGridColumns(maxWidth - 80.dp)
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(40.dp, topInset + 24.dp, 40.dp, 112.dp),
@@ -168,7 +177,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                 item(key = "tracks-title") { Text("Songs on this device", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp)) }
             }
             if (collection == DesktopDestination.CHARTS) {
-                page.stats?.let { listeningChartItems(it, chartCategory) { chartCategory = it } }
+                stats?.let { listeningChartItems(it, chartPeriod, { chartPeriod = it }, chartCategory) { chartCategory = it } }
             } else if (collection == DesktopDestination.DOWNLOADS) {
                 item(key = "download-actions") { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MediaButton("Resume all", onClick = downloads::resumeAll)
@@ -461,8 +470,9 @@ private fun LocalSongRow(song: DesktopLocalSong, index: Int, now: DesktopLocalNo
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(track.title, color = if (selected) palette.accent else palette.foreground, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(track.artists.joinToString().ifBlank { "Unknown Artist" }, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text(track.durationMs?.let { "${it / 60000}:${((it / 1000) % 60).toString().padStart(2, '0')}" } ?: "—", color = palette.muted, fontSize = 12.sp, modifier = Modifier.width(40.dp))
+         }
+         song.playedAt?.let { Text(historyTimestamp(it), color = palette.muted, fontSize = 12.sp) }
+         Text(track.durationMs?.let { "${it / 60000}:${((it / 1000) % 60).toString().padStart(2, '0')}" } ?: "—", color = palette.muted, fontSize = 12.sp, modifier = Modifier.width(40.dp))
          PlayerGlyphButton(if (song.favorite) DesktopGlyphKind.FAVORITED else DesktopGlyphKind.FAVORITE,
              if (song.favorite) "Remove ${track.title} from favourites" else "Favourite ${track.title}",
              song.favorite, 30, 16, onClick = onFavorite)

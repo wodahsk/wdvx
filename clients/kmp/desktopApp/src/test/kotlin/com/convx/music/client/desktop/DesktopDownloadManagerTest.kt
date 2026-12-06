@@ -58,7 +58,7 @@ class DesktopDownloadManagerTest {
         try {
             library.updateIndex { index -> index.copy(tracks = listOf(
                 DesktopLibraryTrack(audio.toURI().toString(), audio.path, oldTrack.title, oldTrack.artists,
-                    downloadedFrom = oldTrack, playCount = 3, downloadTagsChecked = true),
+                    downloadedFrom = oldTrack, playCount = 3, albumOrderTagsChecked = true),
             )) }
             manager.restoreAlbumMetadata(online = false)
             assertTrue(requests.isEmpty())

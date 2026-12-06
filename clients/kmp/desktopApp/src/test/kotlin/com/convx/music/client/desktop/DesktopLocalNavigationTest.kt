@@ -84,6 +84,7 @@ class DesktopLocalNavigationTest {
             holder.show(DesktopDestination.HISTORY)
             val history = withTimeout(5_000) { holder.state.first { it.title == "History" && it.songs.size == 3 } }
             assertEquals(listOf(song, anotherProvider, legacy.request()), history.songs.map { it.track })
+            assertEquals(1L, history.songs.last().playedAt)
             assertEquals(listOf(legacy), history.media.index.tracks)
         } finally { holder.close(); reopened.close() }
     }

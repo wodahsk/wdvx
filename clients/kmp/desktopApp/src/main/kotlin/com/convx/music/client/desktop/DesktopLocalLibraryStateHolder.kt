@@ -23,6 +23,7 @@ internal data class DesktopLocalSong(
     val favorite: Boolean = false,
     val playlistEntry: PlaylistEntryReference? = null,
     val position: Int = 0,
+    val playedAt: Long? = null,
 )
 
 private fun DesktopLibraryTrack.toLocalSong(favourites: Set<CatalogId>): DesktopLocalSong {
@@ -31,12 +32,17 @@ private fun DesktopLibraryTrack.toLocalSong(favourites: Set<CatalogId>): Desktop
     return DesktopLocalSong(id, playback.copy(artworkUrl = artwork), albumMetadata()?.title, favorite || playback.catalogId() in favourites)
 }
 
+internal fun DesktopMediaIndex.deviceHistory(): List<DesktopRecentPlay> {
+    val previous = tracks.mapNotNull { file -> file.lastPlayedAt?.let { DesktopRecentPlay(file.request(), it) } }
+    return (recentPlays + previous).sortedByDescending { it.playedAt }.distinctBy { it.track.catalogId() }
+}
+
 private fun DesktopMediaIndex.historySongs(favourites: Set<CatalogId>): List<DesktopLocalSong> {
     val files = tracks.associateBy(DesktopLibraryTrack::playbackCatalogId)
-    val previous = tracks.mapNotNull { file -> file.lastPlayedAt?.let { DesktopRecentPlay(file.request(), it) } }
-    return (recentPlays + previous).sortedByDescending { it.playedAt }.distinctBy { it.track.catalogId() }.map { play ->
+    return deviceHistory().map { play ->
         val id = play.track.catalogId()
-        files[id]?.toLocalSong(favourites) ?: play.track.catalogTrack().toLocalSong(favourite = id in favourites)
+        val song = files[id]?.toLocalSong(favourites) ?: play.track.catalogTrack().toLocalSong(favourite = id in favourites)
+        song.copy(playedAt = play.playedAt)
     }
 }
 
@@ -52,7 +58,6 @@ internal data class DesktopLocalLibraryPage(
     val message: String? = null,
     val customAlbum: DesktopCustomAlbum? = null,
     val detailFavorite: Boolean? = null,
-    val stats: DesktopListeningStats? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -179,7 +184,7 @@ internal class DesktopLocalLibraryStateHolder(
             media.index.customAlbums.firstOrNull { it.id == route.id }
         }
         val rootSongs = when (val route = nav.route) {
-            is DesktopLocalRoute.Album -> all.filter { it.albumGroupKey() == route.key }
+            is DesktopLocalRoute.Album -> all.filter { it.albumGroupKey() == route.key }.albumPlaybackOrder()
             is DesktopLocalRoute.CustomAlbum -> {
                 val tracks = media.index.customAlbumTracks()
                 customAlbum?.songs.orEmpty().mapNotNull(tracks::get)
@@ -241,6 +246,6 @@ internal class DesktopLocalLibraryStateHolder(
         }
         return DesktopLocalLibraryPage(nav.route, title, nav.history.isNotEmpty(), query, filtered, groups,
             playlists.filter { query.isBlank() || it.name.contains(query, true) }, media, error, customAlbum,
-            detailFavorite, if (collection == DesktopDestination.CHARTS) media.index.listeningStats() else null)
+            detailFavorite)
     }
 }

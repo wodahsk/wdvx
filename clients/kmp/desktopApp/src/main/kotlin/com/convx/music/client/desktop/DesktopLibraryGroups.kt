@@ -1,5 +1,7 @@
 package com.convx.music.client.desktop
 
+import com.convx.music.catalog.CatalogId
+
 internal data class DesktopLocalGroup(
     val route: DesktopLocalRoute,
     val title: String,
@@ -17,13 +19,20 @@ internal fun DesktopLibraryTrack.legacyAlbumKey(): String? {
     return "${artists.firstOrNull().orEmpty().lowercase()}\u0000${title.lowercase()}"
 }
 
+internal fun DesktopLibraryTrack.catalogAlbumId(): CatalogId? =
+    downloadedFrom?.let { from -> from.album?.id?.takeIf(String::isNotBlank)?.let { CatalogId(from.providerId, it) } }
+
 internal fun DesktopLibraryTrack.albumGroupKey(): String? {
     val release = albumMetadata() ?: return null
-    val download = downloadedFrom
-    if (download != null && !release.id.isNullOrBlank()) return "catalog\u0000${download.providerId}\u0000${release.id}"
+    catalogAlbumId()?.let { return "catalog\u0000${it.providerId}\u0000${it.value}" }
     val artist = albumArtist?.takeIf(String::isNotBlank) ?: artists.firstOrNull().orEmpty()
     return "${artistKey(artist)}\u0000${release.title.trim().lowercase()}"
 }
+
+internal fun List<DesktopLibraryTrack>.albumPlaybackOrder(): List<DesktopLibraryTrack> =
+    sortedWith(compareBy<DesktopLibraryTrack> { it.catalogAlbumPosition ?: Int.MAX_VALUE }
+        .thenBy { it.discNumber ?: 1 }.thenBy { it.trackNumber ?: Int.MAX_VALUE }
+        .thenBy { it.title.lowercase() }.thenBy { it.id })
 
 internal fun DesktopLibraryTrack.albumCredit() = albumArtist?.takeIf(String::isNotBlank)
     ?: artists.joinToString().ifBlank { "Unknown Artist" }

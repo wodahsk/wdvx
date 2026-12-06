@@ -6,12 +6,47 @@ import com.convx.music.playback.PlaybackRequestTrack
 import com.convx.music.playback.PlaybackSnapshot
 import com.convx.music.playback.PlaybackTrackSnapshot
 import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopListeningStatsTest {
+    @Test
+    fun calendarRangesCountOnlyDatedActivityAndSplitListeningAtMidnight() {
+        val track = DesktopLibraryTrack("song", "song.wav", "Song", listOf("Artist"), album = "Album",
+            playCount = 20, listenedMillis = 600_000)
+        val id = track.playbackCatalogId()
+        val monday = LocalDate.of(2026, 12, 7)
+        val index = DesktopMediaIndex(tracks = listOf(track))
+            .addDailyListening(monday.minusDays(1), id, plays = 2)
+            .addDailyListening(monday.minusMonths(1), id, plays = 4, millis = 120_000)
+            .addDailyListening(monday, id, plays = 1)
+            .addListeningInterval(id, 60_000, Instant.parse("2026-12-07T00:00:30Z").toEpochMilli(), ZoneOffset.UTC)
+
+        val week = index.listeningStats(DesktopListeningPeriod.WEEK, monday)
+        assertEquals(1L, week.plays)
+        assertEquals(30_000L, week.listenedMillis)
+        assertEquals(1, week.artists.size)
+        assertEquals(1, week.albums.size)
+        assertEquals(60_000L, index.listeningStats(DesktopListeningPeriod.MONTH, monday).listenedMillis)
+        assertEquals(7L, index.listeningStats(DesktopListeningPeriod.YEAR, monday).plays)
+        assertEquals(20L, index.listeningStats().plays)
+        assertEquals(600_000L, index.listeningStats().listenedMillis)
+    }
+
+    @Test
+    fun automaticAlbumUsesDiscAndTrackNumbersRatherThanAdditionOrder() {
+        val base = DesktopLibraryTrack("last", "later.wav", "Chapter A", album = "Album", discNumber = 2, trackNumber = 1)
+        val tracks = listOf(base, base.copy(id = "second", title = "Chapter B", discNumber = 1, trackNumber = 2),
+            base.copy(id = "first", title = "Chapter C", discNumber = 1, trackNumber = 1))
+        assertEquals(listOf("first", "second", "last"), tracks.albumPlaybackOrder().map { it.id })
+        assertEquals("last", (listOf(base.copy(catalogAlbumPosition = 1)) + tracks.drop(1)).albumPlaybackOrder().first().id)
+    }
+
     @Test
     fun chartsGroupLocalAndDownloadedPlaysWithoutCountingUncachedStreams() {
         val release = PlaybackAlbum("Night Sessions", "release-id")

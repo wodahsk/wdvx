@@ -2,6 +2,13 @@ package com.convx.music.client.desktop
 
 import com.convx.music.catalog.CatalogId
 import com.convx.music.playback.PlaybackSnapshot
+import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 
 internal data class DesktopPlayedTime(val id: CatalogId, val millis: Long)
 
@@ -46,9 +53,66 @@ internal data class DesktopListeningStats(
     val listenedMillis: Long,
 )
 
-internal fun DesktopMediaIndex.listeningStats(): DesktopListeningStats {
-    val ranked = tracks.filter { it.playCount > 0 || it.listenedMillis > 0 }
-        .distinctBy(DesktopLibraryTrack::playbackCatalogId)
+internal enum class DesktopListeningPeriod(val label: String) {
+    ALL_TIME("All time"), WEEK("This week"), MONTH("This month"), YEAR("This year");
+
+    fun startingOn(day: LocalDate): LocalDate = when (this) {
+        ALL_TIME -> LocalDate.MIN
+        WEEK -> day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        MONTH -> day.withDayOfMonth(1)
+        YEAR -> day.withDayOfYear(1)
+    }
+}
+
+@Serializable
+internal data class DesktopDailyListening(val id: CatalogId, val plays: Int = 0, val millis: Long = 0L)
+
+internal fun DesktopMediaIndex.addDailyListening(day: LocalDate, id: CatalogId, plays: Int = 0, millis: Long = 0L): DesktopMediaIndex {
+    val date = day.toString()
+    val rows = listeningDays[date].orEmpty()
+    val previous = rows.firstOrNull { it.id == id } ?: DesktopDailyListening(id)
+    val updated = previous.copy(plays = previous.plays + plays, millis = previous.millis + millis)
+    // shortcut: retain the daily data needed by current calendar periods; keep all-time counters separately.
+    val cutoff = day.minusYears(1).toString()
+    return copy(listeningDays = listeningDays.filterKeys { it >= cutoff } +
+        (date to (rows.filterNot { it.id == id } + updated)))
+}
+
+internal fun DesktopMediaIndex.addListeningInterval(id: CatalogId, millis: Long, endedAt: Long, zone: ZoneId): DesktopMediaIndex {
+    var result = this
+    var start = endedAt - millis
+    while (start < endedAt) {
+        val day = Instant.ofEpochMilli(start).atZone(zone).toLocalDate()
+        val midnight = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = minOf(endedAt, midnight)
+        result = result.addDailyListening(day, id, millis = end - start)
+        start = end
+    }
+    return result
+}
+
+internal fun historyTimestamp(millis: Long): String = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis))
+
+internal fun DesktopMediaIndex.listeningStats(
+    period: DesktopListeningPeriod = DesktopListeningPeriod.ALL_TIME,
+    today: LocalDate = LocalDate.now(),
+): DesktopListeningStats {
+    val eligible = if (period == DesktopListeningPeriod.ALL_TIME) tracks else {
+        val range = period.startingOn(today).toString()..today.toString()
+        val totals = mutableMapOf<CatalogId, DesktopDailyListening>()
+        listeningDays.filterKeys { it in range }.values.forEach { rows ->
+            rows.forEach { row ->
+                val previous = totals[row.id]
+                totals[row.id] = if (previous == null) row
+                else row.copy(plays = previous.plays + row.plays, millis = previous.millis + row.millis)
+            }
+        }
+        tracks.mapNotNull { track ->
+            totals[track.playbackCatalogId()]?.let { track.copy(playCount = it.plays, listenedMillis = it.millis) }
+        }
+    }
+    val ranked = eligible.filter { it.playCount > 0 || it.listenedMillis > 0 }.distinctBy(DesktopLibraryTrack::playbackCatalogId)
     val order = compareByDescending<DesktopChartRow> { it.plays }
         .thenByDescending { it.listenedMillis }.thenBy { it.title.lowercase() }
 

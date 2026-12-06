@@ -171,7 +171,7 @@ interface PlaylistRepository {
     fun observePlaylistTracks(playlistId: String): Flow<List<PlaylistTrack>>
     fun observePlaylistCoverArt(playlistId: String): Flow<List<String>> =
         observePlaylistTracks(playlistId).map { tracks ->
-            tracks.asSequence().mapNotNull(PlaylistTrack::thumbnailUrl).filter(String::isNotBlank).distinct().take(4).toList()
+            tracks.asSequence().mapNotNull(PlaylistTrack::thumbnailUrl).filter(String::isNotBlank).distinct().toList()
         }
     suspend fun playlistSongIds(playlistId: String): List<String>
     suspend fun replacePlaylistSongs(playlistId: String, tracks: List<PlaylistSyncTrack>): Boolean

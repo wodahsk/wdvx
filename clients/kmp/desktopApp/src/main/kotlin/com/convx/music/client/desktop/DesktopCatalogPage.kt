@@ -85,6 +85,13 @@ internal fun DesktopCatalogPage(
     val palette = desktopPalette()
     val isSearch = destination == DesktopDestination.SEARCH && entry == null
     val isHome = destination == DesktopDestination.HOME && entry == null
+    val heardAt = if (destination == DesktopDestination.HISTORY) {
+        val media: DesktopMediaLibrary = koinInject()
+        val saved by media.state.collectAsState()
+        remember(saved.index.tracks, saved.index.recentPlays) {
+            saved.index.deviceHistory().associate { it.track.catalogId() to it.playedAt }
+        }
+    } else emptyMap()
     val libraryPage = destination in listOf(DesktopDestination.LIBRARY, DesktopDestination.SONGS, DesktopDestination.LIKED,
         DesktopDestination.ALBUMS, DesktopDestination.ARTISTS, DesktopDestination.PLAYLISTS, DesktopDestination.HISTORY)
     val accountRequired = libraryPage && destination != DesktopDestination.ALBUMS && !signedIn && entry == null
@@ -125,7 +132,8 @@ internal fun DesktopCatalogPage(
                 if (entry != null) DesktopTabletDetailHeader(entry, tracks, artwork, heroHeight,
                     isPlaying && tracks.any { it.request.id == playingId }, signedIn, onPlaySelection,
                     onFavorite = { detail.setFollowing(!artwork.following) },
-                    onAbout = { scope.launch { list.animateScrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } }, onSignIn = onSignIn, contentGutter = gutter)
+                    onAbout = { scope.launch { list.animateScrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } }, onSignIn = onSignIn,
+                    contentGutter = gutter, playlistComplete = !state.isLoading && state.continuationToken == null)
                 else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(destination.title, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
                     Spacer(Modifier.weight(1f))
@@ -220,7 +228,8 @@ internal fun DesktopCatalogPage(
                         item(key = "title:$sectionIndex:${section.id}") { Box(Modifier.padding(top = 28.dp, bottom = 12.dp)) { CatalogShelfHeading(section, onEntrySelected) } }
                         itemsIndexed(entries.filterIsInstance<CatalogEntry.Track>(), key = { index, song -> "song:$sectionIndex:$index:${song.id.value}" }) { index, song ->
                             CatalogSongRow(song, tracks.firstOrNull { it.catalogTrack.id == song.id }, playingId, isPlaying,
-                                 library, signedIn, onTrackSelected, onSetSaved, onAddToPlaylist, if (entry != null) index + 1 else null)
+                                  library, signedIn, onTrackSelected, onSetSaved, onAddToPlaylist, if (entry != null) index + 1 else null,
+                                  playedAt = heardAt[song.id])
                         }
                     } else item(key = "shelf:$sectionIndex:${section.id}") {
                         CatalogShelf(section.copy(entries = entries), tracks, playingId, isPlaying, library, signedIn,
@@ -364,7 +373,7 @@ private fun CatalogSongRow(
     song: CatalogEntry.Track, track: DesktopTrack?, playingId: String?, isPlaying: Boolean,
     library: CatalogLibraryActionState, signedIn: Boolean, onTrack: (String) -> Unit,
     onSetSaved: (CatalogId, Boolean, Boolean) -> Unit, onPlaylist: (CatalogEntry.Track) -> Unit,
-    number: Int? = null, compact: Boolean = false, showColumns: Boolean = false,
+    number: Int? = null, compact: Boolean = false, showColumns: Boolean = false, playedAt: Long? = null,
 ) {
     val palette = desktopPalette()
     val source = remember { MutableInteractionSource() }
@@ -391,6 +400,7 @@ private fun CatalogSongRow(
             Text(song.album?.title.orEmpty(), Modifier.width(180.dp), color = palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!compact) {
+            playedAt?.let { Text(historyTimestamp(it), color = palette.muted, fontSize = 12.sp) }
             Text(song.durationMillis?.let { "${it / 60000}:${((it / 1000) % 60).toString().padStart(2, '0')}" } ?: "—", color = palette.muted, fontSize = 12.sp, modifier = Modifier.width(42.dp))
         }
         if (!signedIn && track != null) {

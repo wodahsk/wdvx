@@ -1,6 +1,7 @@
 package com.convx.music.client.desktop
 
 import com.convx.music.catalog.YOUTUBE_MUSIC_PROVIDER
+import com.convx.music.catalog.CatalogId
 import com.convx.music.playback.AudioStreamResolver
 import com.convx.music.playback.PlaybackAlbum
 import com.convx.music.playback.PlaybackRequestTrack
@@ -24,12 +25,14 @@ internal class DesktopDownloadManager(
     private val resolver: AudioStreamResolver,
     private val library: DesktopMediaLibrary,
     private val defaultDirectory: File,
+    private val lookupAlbumOrder: suspend (CatalogId) -> Map<CatalogId, Int>? = { null },
     private val lookupAlbums: suspend (List<String>) -> Result<Map<String, PlaybackAlbum>> = { Result.success(emptyMap()) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ ->
         library.report("Couldn't save download changes. Check the app's storage and try again.")
     })
     private val gate = Semaphore(2)
+    private val albumOrderLock = Mutex()
     private val jobs = ConcurrentHashMap<String, Job>()
     private val connections = ConcurrentHashMap<String, HttpURLConnection>()
     // Cancellation must close the partial file before a resumed writer opens it.
@@ -120,10 +123,11 @@ internal class DesktopDownloadManager(
 
     suspend fun restoreAlbumMetadata(online: Boolean) {
         try {
-            library.readMissingDownloadTags()
+            library.readMissingAlbumTags()
             if (online) {
                 library.state.value.index.tracks.mapNotNull(::missingCatalogAlbum).distinct().chunked(50)
                     .forEach { loadCatalogAlbums(it) }
+                loadAlbumOrders()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -143,6 +147,18 @@ internal class DesktopDownloadManager(
             return
         }
         library.updateDownloadAlbums(ids.toSet(), albums)
+    }
+
+    private suspend fun loadAlbumOrders(only: CatalogId? = null) = albumOrderLock.withLock {
+        val albums = library.state.value.index.tracks.mapNotNull { track ->
+            track.catalogAlbumId()?.takeIf { it.providerId == YOUTUBE_MUSIC_PROVIDER && (only == null || it == only) }
+                ?.let { it to track }
+        }.groupBy({ it.first }, { it.second })
+        for ((id, tracks) in albums) {
+            if (tracks.size < 2 || tracks.all { it.catalogAlbumOrderChecked }) continue
+            val positions = withTimeoutOrNull(12_000L) { lookupAlbumOrder(id) }
+            if (positions != null) library.updateAlbumOrder(id, positions)
+        }
     }
 
     private suspend fun transfer(id: String) {
@@ -254,6 +270,8 @@ internal class DesktopDownloadManager(
                 try {
                     library.cacheTracks(listOf(localTrack))
                     missingCatalogAlbum(localTrack)?.let { loadCatalogAlbums(listOf(it)) }
+                    library.state.value.index.tracks.firstOrNull { it.id == localTrack.id }?.catalogAlbumId()
+                        ?.let { loadAlbumOrders(it) }
                     if (localTrack.artworkPath == null) library.cacheArtwork(storedTrack.artworkUrl)?.let { artwork ->
                         library.updateIndex { index -> index.copy(tracks = index.tracks.map {
                             if (it.id == localTrack.id) it.copy(artworkPath = artwork) else it
