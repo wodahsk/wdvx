@@ -63,7 +63,7 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
     }.collectAsState(DesktopLocalNow())
     var playlistName by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf(false) }
-    var addSong by remember { mutableStateOf<DesktopLocalSong?>(null) }
+    var playlistSelection by remember { mutableStateOf<DesktopPlaylistSelection?>(null) }
     var deletingPlaylist by remember { mutableStateOf(false) }
     var deletingDownload by remember { mutableStateOf<DesktopDownload?>(null) }
     var editingAlbum by remember(page.route) { mutableStateOf(false) }
@@ -128,9 +128,12 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                                    MediaButton(if (favorite) "Remove favourite" else label) {
                                        holder.setGroupFavorite(page.route, !favorite)
                                    }
-                               }
-                        }
-                         if (playlistId != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                }
+                         }
+                         page.albumSelection?.let { album ->
+                             MediaButton("Add to Playlist…", enabled = album.songs.isNotEmpty()) { playlistSelection = album }
+                         }
+                          if (playlistId != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                              MediaButton("Rename") { playlistName = page.title; renaming = true }
                              MediaButton("Delete") { deletingPlaylist = true }
                          }
@@ -236,7 +239,8 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
                      }
                 }
                  itemsIndexed(page.songs, key = { index, song -> "${song.playlistEntry?.id ?: song.libraryId}:$index" }) { index, song ->
-                     LocalSongRow(song, index, now, { play(index) }, { holder.setFavorite(song) }, { addSong = song },
+                      LocalSongRow(song, index, now, { play(index) }, { holder.setFavorite(song) },
+                         { playlistSelection = DesktopPlaylistSelection(song.track.title, listOf(song)) },
                         onRemove = song.playlistEntry?.let { { holder.removeSong(it) } },
                         onMoveUp = if (playlistId != null && page.query.isBlank() && index > 0) ({ holder.moveSong(playlistId, song.position, page.songs[index - 1].position) }) else null,
                         onMoveDown = if (playlistId != null && page.query.isBlank() && index < page.songs.lastIndex) ({ holder.moveSong(playlistId, song.position, page.songs[index + 1].position) }) else null)
@@ -251,10 +255,10 @@ internal fun DesktopLocalLibraryScreen(holder: DesktopLocalLibraryStateHolder, m
         if (renaming && playlistId != null) holder.renamePlaylist(playlistId, name) else holder.createPlaylist(name)
         playlistName = null
     } }
-    addSong?.let { song ->
-        LocalPlaylistPicker(page.playlists, song.track.title, { addSong = null },
-            onSelect = { holder.addToPlaylist(it, song) },
-            onCreate = { holder.createPlaylistAndAdd(it, song) })
+    playlistSelection?.let { selection ->
+        LocalPlaylistPicker(page.playlists, selection.title, { playlistSelection = null },
+            onSelect = { holder.addToPlaylist(it, selection.songs) },
+            onCreate = { holder.createPlaylistAndAdd(it, selection.songs) })
     }
     page.customAlbum?.takeIf { editingAlbum }?.let { album ->
         EditCustomAlbumDialog(album, page.media.index, onDismiss = { editingAlbum = false }) { title, songs ->
@@ -583,7 +587,7 @@ internal fun MediaTextDialog(title: String, initial: String, onDismiss: () -> Un
 @Composable
 internal fun LocalPlaylistPicker(
     playlists: List<PlaylistSummary>,
-    song: String,
+    selectionTitle: String,
     onDismiss: () -> Unit,
     onSelect: suspend (String) -> Boolean,
     onCreate: suspend (String) -> Boolean,
@@ -593,6 +597,7 @@ internal fun LocalPlaylistPicker(
     var name by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    val editablePlaylists = remember(playlists) { playlists.filter { it.isLocal && it.isEditable } }
     fun save(operation: suspend () -> Boolean) {
         if (saving) return
         saving = true
@@ -612,21 +617,21 @@ internal fun LocalPlaylistPicker(
     Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(Modifier.width(400.dp).heightIn(max = 500.dp).background(palette.surface, RoundedCornerShape(18.dp)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Add to playlist", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-            Text(song, color = palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(selectionTitle, color = palette.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             NucleusTextField(name, { name = it }, singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("New playlist name") })
             MediaButton("Create and add", enabled = name.isNotBlank() && !saving, filled = true) {
                 val title = name.trim()
                 save { onCreate(title) }
             }
-            if (playlists.isNotEmpty()) LazyColumn(Modifier.weight(1f, fill = false)) {
-                itemsIndexed(playlists, key = { _, item -> item.id }) { _, item ->
+            if (editablePlaylists.isNotEmpty()) LazyColumn(Modifier.weight(1f, fill = false)) {
+                itemsIndexed(editablePlaylists, key = { _, item -> item.id }) { _, item ->
                     Text(item.name, Modifier.fillMaxWidth().clickable(enabled = !saving, role = Role.Button) {
                         save { onSelect(item.id) }
                     }.padding(vertical = 12.dp), fontSize = 15.sp)
                 }
             }
-            if (failed) Text("Couldn't add this song. Try again.", color = palette.muted, fontSize = 13.sp)
+            if (failed) Text("Couldn't add to the playlist. Try again.", color = palette.muted, fontSize = 13.sp)
             MediaButton("Cancel", enabled = !saving, onClick = onDismiss)
         }
     }

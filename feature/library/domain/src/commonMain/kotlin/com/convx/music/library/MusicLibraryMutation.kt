@@ -22,9 +22,9 @@ interface MusicLibraryRemoteDataSource {
     suspend fun setSongSaved(songId: String, isSaved: Boolean): MusicLibraryMutationResult
 }
 
-/** Adds a track to one editable playlist on the signed-in music provider. */
+/** Appends tracks in order to an editable playlist on the signed-in music provider. */
 interface MusicPlaylistRemoteDataSource {
-    suspend fun addSongToPlaylist(playlistId: String, songId: String): MusicLibraryMutationResult
+    suspend fun addSongsToPlaylist(playlistId: String, songIds: List<String>): MusicLibraryMutationResult
 
     suspend fun createPlaylist(title: String): MusicPlaylistCreationResult
 }
@@ -36,11 +36,11 @@ class SetMusicLibraryTrackSaved(
         remote.setSongSaved(songId, isSaved)
 }
 
-class AddSongToMusicPlaylist(
+class AddSongsToMusicPlaylist(
     private val remote: MusicPlaylistRemoteDataSource,
 ) {
-    suspend operator fun invoke(playlistId: String, songId: String): MusicLibraryMutationResult =
-        remote.addSongToPlaylist(playlistId, songId)
+    suspend operator fun invoke(playlistId: String, songIds: List<String>): MusicLibraryMutationResult =
+        remote.addSongsToPlaylist(playlistId, songIds)
 }
 
 class CreateMusicPlaylist(

@@ -524,17 +524,17 @@ class InnerTube {
     suspend fun addToPlaylist(
         client: YouTubeClient,
         playlistId: String,
-        videoId: String,
+        videoIds: List<String>,
     ) = run {
+        // Skip duplicate checks for a batch so tracks already in the playlist don't block the whole album.
+        val dedupeOption = "DEDUPE_OPTION_SKIP".takeIf { videoIds.size > 1 }
         httpClient.post("browse/edit_playlist") {
             ytClient(client, setLogin = true)
             setBody(
                 EditPlaylistBody(
                     context = client.toContext(locale, visitorData, dataSyncId),
                     playlistId = playlistId.removePrefix("VL"),
-                    actions = listOf(
-                        Action.AddVideoAction(addedVideoId = videoId)
-                    )
+                    actions = videoIds.map { Action.AddVideoAction(addedVideoId = it, dedupeOption = dedupeOption) }
                 )
             )
         }

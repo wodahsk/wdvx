@@ -407,7 +407,7 @@ private fun PlaylistPickerDialog(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    var newPlaylistName by remember(state.selectedTrack?.id) { mutableStateOf("") }
+    var newPlaylistName by remember(state.selection?.entry?.id) { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -421,8 +421,8 @@ private fun PlaylistPickerDialog(
                 IosText("Add to playlist", style = IosTheme.typography.title2, color = IosTheme.colors.label)
                 IosText("Cancel", color = IosTheme.colors.accent, modifier = Modifier.clickable(onClick = onDismiss))
             }
-            state.selectedTrack?.let { track ->
-                IosText(track.title, color = IosTheme.colors.secondaryLabel)
+            state.selection?.let { selection ->
+                IosText(selection.entry.title, color = IosTheme.colors.secondaryLabel)
             }
             Row(
                 modifier = Modifier

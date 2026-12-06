@@ -7,7 +7,7 @@ import com.convx.music.catalog.CatalogLibraryCollection
 import com.convx.music.catalog.CatalogResult
 import com.convx.music.catalog.MusicCatalogRepository
 import com.convx.music.catalog.YOUTUBE_MUSIC_PROVIDER
-import com.convx.music.library.AddSongToMusicPlaylist
+import com.convx.music.library.AddSongsToMusicPlaylist
 import com.convx.music.library.CreateMusicPlaylist
 import com.convx.music.library.MusicLibraryMutationError
 import com.convx.music.library.MusicLibraryMutationResult
@@ -25,8 +25,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class CatalogPlaylistSelection(val entry: CatalogEntry, val trackIds: List<String>)
+
 data class CatalogPlaylistActionState(
-    val selectedTrack: CatalogEntry.Track? = null,
+    val selection: CatalogPlaylistSelection? = null,
     val playlists: List<CatalogEntry.Playlist> = emptyList(),
     val isLoadingPlaylists: Boolean = false,
     val isLoadingMorePlaylists: Boolean = false,
@@ -37,13 +39,14 @@ data class CatalogPlaylistActionState(
     val message: String? = null,
     val updatedPlaylistId: CatalogId? = null,
 ) {
-    val isPickerVisible: Boolean get() = selectedTrack != null
+    val isPickerVisible: Boolean get() = selection != null
+    val isSaving: Boolean get() = pendingPlaylistIds.isNotEmpty() || isCreatingPlaylist
 }
 
-/** Coordinates the editable remote playlists and add-track mutation for a single picker. */
+/** Coordinates the editable remote playlists and track or album additions for a single picker. */
 class CatalogPlaylistActionStateHolder(
     private val catalog: MusicCatalogRepository,
-    private val addTrackToPlaylist: AddSongToMusicPlaylist,
+    private val addTracksToPlaylist: AddSongsToMusicPlaylist,
     private val createPlaylist: CreateMusicPlaylist,
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -54,15 +57,22 @@ class CatalogPlaylistActionStateHolder(
 
     val state: StateFlow<CatalogPlaylistActionState> = mutableState.asStateFlow()
 
-    fun openPicker(track: CatalogEntry.Track) {
-        if (track.id.providerId != YOUTUBE_MUSIC_PROVIDER || track.id.value.isBlank()) {
-            mutableState.value = mutableState.value.copy(message = "This track can't be added to a playlist.")
+    fun openPicker(track: CatalogEntry.Track) = openPicker(track, listOf(track))
+
+    fun openPicker(album: CatalogEntry.Album, tracks: List<CatalogEntry.Track>) =
+        openPicker(entry = album, tracks = tracks)
+
+    private fun openPicker(entry: CatalogEntry, tracks: List<CatalogEntry.Track>) {
+        val current = mutableState.value
+        if (current.isSaving) return
+        if (tracks.isEmpty() || tracks.any { it.id.providerId != YOUTUBE_MUSIC_PROVIDER || it.id.value.isBlank() }) {
+            mutableState.value = current.copy(message = "This ${entry.playlistItemName()} can't be added to a playlist.")
             return
         }
 
         playlistRequest?.cancel()
         mutableState.value = CatalogPlaylistActionState(
-            selectedTrack = track,
+            selection = CatalogPlaylistSelection(entry, tracks.map { it.id.value }),
             isLoadingPlaylists = true,
         )
         playlistRequest = scope.launch { loadPlaylistPage() }
@@ -71,14 +81,14 @@ class CatalogPlaylistActionStateHolder(
     fun loadMorePlaylists() {
         val current = mutableState.value
         val token = current.continuationToken ?: return
-        if (current.selectedTrack == null || current.isLoadingPlaylists || current.isLoadingMorePlaylists) return
+        if (!current.isPickerVisible || current.isLoadingPlaylists || current.isLoadingMorePlaylists) return
         playlistRequest?.cancel()
         playlistRequest = scope.launch { loadPlaylistPage(token, append = true) }
     }
 
     fun retryPlaylists() {
         val current = mutableState.value
-        if (current.selectedTrack == null || current.isLoadingPlaylists || current.isLoadingMorePlaylists) return
+        if (!current.isPickerVisible || current.isLoadingPlaylists || current.isLoadingMorePlaylists) return
         playlistRequest?.cancel()
         playlistRequest = scope.launch {
             val append = current.playlists.isNotEmpty()
@@ -88,39 +98,29 @@ class CatalogPlaylistActionStateHolder(
 
     fun addToPlaylist(playlist: CatalogEntry.Playlist) {
         val current = mutableState.value
-        val track = current.selectedTrack ?: return
-        if (current.pendingPlaylistIds.isNotEmpty() || current.isCreatingPlaylist) return
+        val selection = current.selection ?: return
+        if (current.isSaving) return
         if (!playlist.isEditable || playlist.id.providerId != YOUTUBE_MUSIC_PROVIDER || playlist.id.value.isBlank()) {
             mutableState.value = current.copy(message = "This playlist can't be changed.")
             return
         }
 
         mutableState.value = current.copy(
-            pendingPlaylistIds = current.pendingPlaylistIds + playlist.id,
+            pendingPlaylistIds = setOf(playlist.id),
             message = null,
         )
         scope.launch {
-            val result = try {
-                withContext(workDispatcher) {
-                    addTrackToPlaylist(playlist.id.value, track.id.value)
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Exception) {
-                MusicLibraryMutationResult.Failure(MusicLibraryMutationError.UNAVAILABLE)
-            }
-
+            val result = addSelection(playlist.id, selection)
             val latest = mutableState.value
-            val pending = latest.pendingPlaylistIds - playlist.id
             mutableState.value = when (result) {
                 MusicLibraryMutationResult.Success -> latest.copy(
-                    selectedTrack = latest.selectedTrack?.takeUnless { it.id == track.id },
-                    pendingPlaylistIds = pending,
+                    selection = null,
+                    pendingPlaylistIds = emptySet(),
                     message = "Added to ${playlist.title}.",
                     updatedPlaylistId = playlist.id,
                 )
                 is MusicLibraryMutationResult.Failure -> latest.copy(
-                    pendingPlaylistIds = pending,
+                    pendingPlaylistIds = emptySet(),
                     message = result.error.toMessage(),
                 )
             }
@@ -129,14 +129,13 @@ class CatalogPlaylistActionStateHolder(
 
     fun createPlaylistAndAdd(title: String) {
         val current = mutableState.value
-        val track = current.selectedTrack ?: return
+        val selection = current.selection ?: return
+        if (current.isSaving) return
         val normalizedTitle = title.trim()
         if (normalizedTitle.isBlank()) {
             mutableState.value = current.copy(message = "Enter a playlist name first.")
             return
         }
-        if (current.pendingPlaylistIds.isNotEmpty() || current.isCreatingPlaylist) return
-
         mutableState.value = current.copy(isCreatingPlaylist = true, message = null)
         scope.launch {
             val created = try {
@@ -163,21 +162,12 @@ class CatalogPlaylistActionStateHolder(
                         trackCount = 0,
                         isEditable = true,
                     )
-                    val added = try {
-                        withContext(workDispatcher) {
-                            addTrackToPlaylist(playlist.id.value, track.id.value)
-                        }
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (_: Exception) {
-                        MusicLibraryMutationResult.Failure(MusicLibraryMutationError.UNAVAILABLE)
-                    }
-
+                    val added = addSelection(playlist.id, selection)
                     val latest = mutableState.value
                     val updatedPlaylists = (latest.playlists + playlist).distinctBy(CatalogEntry.Playlist::id)
                     mutableState.value = when (added) {
                         MusicLibraryMutationResult.Success -> latest.copy(
-                            selectedTrack = latest.selectedTrack?.takeUnless { it.id == track.id },
+                            selection = null,
                             playlists = updatedPlaylists,
                             isCreatingPlaylist = false,
                             message = "Created and added to $normalizedTitle.",
@@ -185,7 +175,7 @@ class CatalogPlaylistActionStateHolder(
                         is MusicLibraryMutationResult.Failure -> latest.copy(
                             playlists = updatedPlaylists,
                             isCreatingPlaylist = false,
-                            message = "Playlist created, but couldn't add the track. ${added.error.toMessage()}",
+                            message = "Playlist created, but couldn't add the ${selection.entry.playlistItemName()}. ${added.error.toMessage()}",
                         )
                     }
                 }
@@ -197,7 +187,7 @@ class CatalogPlaylistActionStateHolder(
         playlistRequest?.cancel()
         playlistRequest = null
         mutableState.value = mutableState.value.copy(
-            selectedTrack = null,
+            selection = null,
             playlists = emptyList(),
             isLoadingPlaylists = false,
             isLoadingMorePlaylists = false,
@@ -215,8 +205,17 @@ class CatalogPlaylistActionStateHolder(
         scope.cancel()
     }
 
+    private suspend fun addSelection(playlistId: CatalogId, selection: CatalogPlaylistSelection): MusicLibraryMutationResult =
+        try {
+            withContext(workDispatcher) { addTracksToPlaylist(playlistId.value, selection.trackIds) }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            MusicLibraryMutationResult.Failure(MusicLibraryMutationError.UNAVAILABLE)
+        }
+
     private suspend fun loadPlaylistPage(token: String? = null, append: Boolean = false) {
-        val selectedTrackId = mutableState.value.selectedTrack?.id ?: return
+        val selection = mutableState.value.selection ?: return
         mutableState.value = mutableState.value.copy(
             isLoadingPlaylists = !append,
             isLoadingMorePlaylists = append,
@@ -234,7 +233,7 @@ class CatalogPlaylistActionStateHolder(
         }
 
         val latest = mutableState.value
-        if (latest.selectedTrack?.id != selectedTrackId) return
+        if (latest.selection !== selection) return
         mutableState.value = when (result) {
             is CatalogResult.Success -> {
                 val pagePlaylists = result.value.entries
@@ -274,6 +273,8 @@ class CatalogPlaylistActionStateHolder(
         }
     }
 }
+
+private fun CatalogEntry.playlistItemName(): String = if (this is CatalogEntry.Album) "album" else "track"
 
 private fun MusicLibraryMutationError.toMessage(): String = when (this) {
     MusicLibraryMutationError.UNAUTHORIZED -> "Sign in again to update your music library."

@@ -5,22 +5,27 @@ import com.convx.music.library.MusicLibraryMutationResult
 import com.convx.music.library.MusicPlaylistCreationResult
 import com.convx.music.library.MusicPlaylistRemoteDataSource
 import com.music.innertube.InnertubeRepository
+import com.music.innertube.models.response.EditPlaylistResponse
+import io.ktor.client.call.body
 import kotlinx.coroutines.CancellationException
 
 class InnertubeMusicPlaylistDataSource(
     private val innertube: InnertubeRepository,
 ) : MusicPlaylistRemoteDataSource {
-    override suspend fun addSongToPlaylist(
+    override suspend fun addSongsToPlaylist(
         playlistId: String,
-        songId: String,
+        songIds: List<String>,
     ): MusicLibraryMutationResult {
-        if (playlistId.isBlank() || songId.isBlank()) {
+        if (playlistId.isBlank() || songIds.isEmpty() || songIds.any(String::isBlank)) {
             return MusicLibraryMutationResult.Failure(MusicLibraryMutationError.REJECTED)
         }
 
         return try {
-            innertube.addToPlaylist(playlistId, songId).fold(
-                onSuccess = { MusicLibraryMutationResult.Success },
+            innertube.addToPlaylist(playlistId, songIds).fold(
+                onSuccess = { response ->
+                    if (response.body<EditPlaylistResponse>().status == "STATUS_SUCCEEDED") MusicLibraryMutationResult.Success
+                    else MusicLibraryMutationResult.Failure(MusicLibraryMutationError.REJECTED)
+                },
                 onFailure = { error -> error.toMusicLibraryMutationFailure() },
             )
         } catch (cancellation: CancellationException) {

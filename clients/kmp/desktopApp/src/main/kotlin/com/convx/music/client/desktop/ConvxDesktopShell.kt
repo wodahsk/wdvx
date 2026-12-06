@@ -342,7 +342,7 @@ private fun DesktopWorkspace(
     var forwardStack by remember { mutableStateOf(emptyList<DesktopDestination>()) }
     val query = searchState.query
     var pendingLocalPlaylist by remember { mutableStateOf<String?>(null) }
-    var localTrackToAdd by remember { mutableStateOf<DesktopLocalSong?>(null) }
+    var localPlaylistSelection by remember { mutableStateOf<DesktopPlaylistSelection?>(null) }
     var showSignIn by remember { mutableStateOf(false) }
     var sidePanel by remember { mutableStateOf(DesktopSidePanel.NONE) }
     val backdrop = rememberLayerBackdrop()
@@ -519,7 +519,12 @@ private fun DesktopWorkspace(
                         },
                         onSetTrackSaved = libraryActions::setSaved,
                          onAddTrackToPlaylist = { track ->
-                             if (signedIn) playlistActions.openPicker(track) else localTrackToAdd = track.toLocalSong()
+                             if (signedIn) playlistActions.openPicker(track)
+                             else localPlaylistSelection = DesktopPlaylistSelection(track.title, listOf(track.toLocalSong()))
+                          },
+                         onAddAlbumToPlaylist = { album, selection ->
+                             if (signedIn) playlistActions.openPicker(album, selection)
+                             else localPlaylistSelection = DesktopPlaylistSelection(album.title, selection.map { it.toLocalSong() })
                          },
                         contentInset = 64.dp,
                         modifier = Modifier.fillMaxSize(),
@@ -571,10 +576,10 @@ private fun DesktopWorkspace(
         }
         if (playlistState.isPickerVisible) DesktopPlaylistPickerDialog(playlistState, playlistActions::dismissPicker,
             playlistActions::addToPlaylist, playlistActions::createPlaylistAndAdd, playlistActions::loadMorePlaylists, playlistActions::retryPlaylists)
-        localTrackToAdd?.let { song ->
-            LocalPlaylistPicker(localPlaylists, song.track.title, { localTrackToAdd = null },
-                onSelect = { localPages.addToPlaylist(it, song) },
-                onCreate = { localPages.createPlaylistAndAdd(it, song) })
+         localPlaylistSelection?.let { selection ->
+             LocalPlaylistPicker(localPlaylists, selection.title, { localPlaylistSelection = null },
+                 onSelect = { localPages.addToPlaylist(it, selection.songs) },
+                 onCreate = { localPages.createPlaylistAndAdd(it, selection.songs) })
         }
         if (showSignIn) DesktopSignInDialog(account.isWorking, account.message,
             { cookie, visitor, sync -> accountHolder.completeWebSignIn(cookie, visitor, sync) }, accountHolder::clearMessage,
@@ -862,19 +867,20 @@ private fun DesktopPlaylistPickerDialog(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    var name by remember(state.selectedTrack?.id) { mutableStateOf("") }
+    var name by remember(state.selection?.entry?.id) { mutableStateOf("") }
     NucleusDialog(visible = true, onDismissRequest = onDismiss, title = "Add to Playlist", confirmText = "Done", onConfirm = onDismiss,
         cancelText = null, size = DialogSize.Large) {
-        state.selectedTrack?.let { Text(it.title, color = DesktopMuted, fontSize = 14.sp, maxLines = 1) }
-        NucleusTextField(name, { name = it }, singleLine = true, enabled = !state.isCreatingPlaylist, modifier = Modifier.fillMaxWidth(),
+        state.selection?.let { Text(it.entry.title, color = DesktopMuted, fontSize = 14.sp, maxLines = 1) }
+        NucleusTextField(name, { name = it }, singleLine = true, enabled = !state.isSaving, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("New playlist name", color = DesktopMuted, fontSize = 13.sp) })
-        PushButton(if (state.isCreatingPlaylist) "Creating?" else "Create and add", { onCreatePlaylist(name.trim()) },
-            enabled = name.isNotBlank() && !state.isCreatingPlaylist && state.pendingPlaylistIds.isEmpty())
+        PushButton(if (state.isCreatingPlaylist) "Creating…" else "Create and add", { onCreatePlaylist(name.trim()) },
+            enabled = name.isNotBlank() && !state.isSaving)
         if (state.isLoadingPlaylists) Text("Loading playlists?", color = DesktopMuted, fontSize = 13.sp)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(state.playlists, key = { _, playlist -> playlist.id.value }) { _, playlist ->
-                PushButton(playlist.title, { onSelectPlaylist(playlist) }, modifier = Modifier.fillMaxWidth(),
-                    enabled = state.pendingPlaylistIds.isEmpty() && !state.isCreatingPlaylist, style = PushButtonStyle.Neutral)
+                PushButton(if (playlist.id in state.pendingPlaylistIds) "Adding…" else playlist.title,
+                    { onSelectPlaylist(playlist) }, modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isSaving, style = PushButtonStyle.Neutral)
             }
         }
         state.playlistError?.let { Text(it, color = DesktopMuted, fontSize = 13.sp); PushButton("Try again", onRetry, style = PushButtonStyle.Borderless) }
@@ -1079,6 +1085,7 @@ private fun DesktopPage(
     onSignInRequested: () -> Unit,
     onSetTrackSaved: (CatalogId, Boolean, Boolean) -> Unit,
     onAddTrackToPlaylist: (CatalogEntry.Track) -> Unit,
+    onAddAlbumToPlaylist: (CatalogEntry.Album, List<CatalogEntry.Track>) -> Unit,
     onSearchFilterSelected: (CatalogSearchFilter) -> Unit,
     onHomeFilterSelected: (CatalogEntry.Browse?) -> Unit,
     onRetry: () -> Unit,
@@ -1111,7 +1118,8 @@ private fun DesktopPage(
         library = libraryActionState, onTrackSelected = onTrackSelected, onEntrySelected = onEntrySelected,
         onPlaySelection = onPlaySelection, onSearchFilterSelected = onSearchFilterSelected,
         onHomeFilterSelected = onHomeFilterSelected, onLoadMore = onLoadMore, onRetry = onRetry,
-        onSignIn = onSignInRequested, onSetSaved = onSetTrackSaved, onAddToPlaylist = onAddTrackToPlaylist,
+         onSignIn = onSignInRequested, onSetSaved = onSetTrackSaved, onAddToPlaylist = onAddTrackToPlaylist,
+         onAddAlbumToPlaylist = onAddAlbumToPlaylist,
         modifier = Modifier.fillMaxSize(), showPageHeader = !searchRoot, topInset = if (searchRoot) 0.dp else contentInset,
         libraryShelf = libraryShelf,
     )

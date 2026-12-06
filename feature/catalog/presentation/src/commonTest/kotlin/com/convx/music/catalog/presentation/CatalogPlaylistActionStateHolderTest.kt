@@ -15,7 +15,7 @@ import com.convx.music.catalog.CatalogSearchPage
 import com.convx.music.catalog.CatalogTrackPage
 import com.convx.music.catalog.MusicCatalogRepository
 import com.convx.music.catalog.YOUTUBE_MUSIC_PROVIDER
-import com.convx.music.library.AddSongToMusicPlaylist
+import com.convx.music.library.AddSongsToMusicPlaylist
 import com.convx.music.library.CreateMusicPlaylist
 import com.convx.music.library.MusicLibraryMutationError
 import com.convx.music.library.MusicLibraryMutationResult
@@ -49,7 +49,7 @@ class CatalogPlaylistActionStateHolderTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val holder = CatalogPlaylistActionStateHolder(
             repository,
-            AddSongToMusicPlaylist(remote),
+            AddSongsToMusicPlaylist(remote),
             CreateMusicPlaylist(remote),
             dispatcher,
             dispatcher,
@@ -63,9 +63,46 @@ class CatalogPlaylistActionStateHolderTest {
         holder.addToPlaylist(holder.state.value.playlists.single())
         advanceUntilIdle()
 
-        assertEquals(listOf("editable" to "song-1"), remote.requests)
+        assertEquals(listOf("editable" to listOf("song-1")), remote.requests)
         assertFalse(holder.state.value.isPickerVisible)
         assertEquals("Added to editable.", holder.state.value.message)
+        holder.close()
+    }
+
+    @Test
+    fun albumAddsEveryTrackInOrderToExistingAndNewPlaylists() = runTest {
+        val repository = FakeMusicCatalogRepository().apply {
+            playlistPages[null] = CatalogResult.Success(
+                CatalogLibraryPage(CatalogLibraryCollection.PLAYLISTS, listOf(playlist("editable"))),
+            )
+        }
+        val remote = FakeMusicPlaylistRemoteDataSource()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val holder = CatalogPlaylistActionStateHolder(
+            repository, AddSongsToMusicPlaylist(remote), CreateMusicPlaylist(remote), dispatcher, dispatcher,
+        )
+        val tracks = listOf(track("opening"), track("bridge"), track("opening"))
+        val album = CatalogEntry.Album(
+            CatalogId(YOUTUBE_MUSIC_PROVIDER, "album"), "Test album", emptyList(), emptyList(), null, tracks.size,
+        )
+        val ids = tracks.map { it.id.value }
+
+        holder.openPicker(album, tracks)
+        advanceUntilIdle()
+        assertEquals(album, holder.state.value.selection?.entry)
+        val target = holder.state.value.playlists.single()
+        holder.addToPlaylist(target)
+        holder.addToPlaylist(target)
+        advanceUntilIdle()
+        assertEquals(listOf("editable" to ids), remote.requests)
+        assertFalse(holder.state.value.isPickerVisible)
+
+        holder.openPicker(album, tracks)
+        holder.createPlaylistAndAdd("Album mix")
+        advanceUntilIdle()
+        assertEquals(listOf("Album mix"), remote.createRequests)
+        assertEquals(listOf("editable" to ids, "created-playlist" to ids), remote.requests)
+        assertFalse(holder.state.value.isPickerVisible)
         holder.close()
     }
 
@@ -82,7 +119,7 @@ class CatalogPlaylistActionStateHolderTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val holder = CatalogPlaylistActionStateHolder(
             repository,
-            AddSongToMusicPlaylist(remote),
+            AddSongsToMusicPlaylist(remote),
             CreateMusicPlaylist(remote),
             dispatcher,
             dispatcher,
@@ -112,7 +149,7 @@ class CatalogPlaylistActionStateHolderTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val holder = CatalogPlaylistActionStateHolder(
             repository,
-            AddSongToMusicPlaylist(FakeMusicPlaylistRemoteDataSource()),
+            AddSongsToMusicPlaylist(FakeMusicPlaylistRemoteDataSource()),
             CreateMusicPlaylist(FakeMusicPlaylistRemoteDataSource()),
             dispatcher,
             dispatcher,
@@ -136,7 +173,7 @@ class CatalogPlaylistActionStateHolderTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val holder = CatalogPlaylistActionStateHolder(
             FakeMusicCatalogRepository(),
-            AddSongToMusicPlaylist(remote),
+            AddSongsToMusicPlaylist(remote),
             CreateMusicPlaylist(remote),
             dispatcher,
             dispatcher,
@@ -148,7 +185,7 @@ class CatalogPlaylistActionStateHolderTest {
         assertFalse(holder.state.value.isPickerVisible)
         assertTrue(remote.requests.isEmpty())
         assertEquals("This track can't be added to a playlist.", holder.state.value.message)
-        assertNull(holder.state.value.selectedTrack)
+        assertNull(holder.state.value.selection)
         holder.close()
     }
 
@@ -160,7 +197,7 @@ class CatalogPlaylistActionStateHolderTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val holder = CatalogPlaylistActionStateHolder(
             FakeMusicCatalogRepository(),
-            AddSongToMusicPlaylist(remote),
+            AddSongsToMusicPlaylist(remote),
             CreateMusicPlaylist(remote),
             dispatcher,
             dispatcher,
@@ -172,7 +209,7 @@ class CatalogPlaylistActionStateHolderTest {
         advanceUntilIdle()
 
         assertEquals(listOf("New Mix"), remote.createRequests)
-        assertEquals(listOf("new-playlist" to "song-5"), remote.requests)
+        assertEquals(listOf("new-playlist" to listOf("song-5")), remote.requests)
         assertFalse(holder.state.value.isPickerVisible)
         assertEquals("Created and added to New Mix.", holder.state.value.message)
         holder.close()
@@ -187,7 +224,7 @@ class CatalogPlaylistActionStateHolderTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val holder = CatalogPlaylistActionStateHolder(
             FakeMusicCatalogRepository(),
-            AddSongToMusicPlaylist(remote),
+            AddSongsToMusicPlaylist(remote),
             CreateMusicPlaylist(remote),
             dispatcher,
             dispatcher,
@@ -211,11 +248,11 @@ class CatalogPlaylistActionStateHolderTest {
         private val result: MusicLibraryMutationResult = MusicLibraryMutationResult.Success,
         private val createdPlaylistId: String = "created-playlist",
     ) : MusicPlaylistRemoteDataSource {
-        val requests = mutableListOf<Pair<String, String>>()
+        val requests = mutableListOf<Pair<String, List<String>>>()
         val createRequests = mutableListOf<String>()
 
-        override suspend fun addSongToPlaylist(playlistId: String, songId: String): MusicLibraryMutationResult {
-            requests += playlistId to songId
+        override suspend fun addSongsToPlaylist(playlistId: String, songIds: List<String>): MusicLibraryMutationResult {
+            requests += playlistId to songIds
             return result
         }
 

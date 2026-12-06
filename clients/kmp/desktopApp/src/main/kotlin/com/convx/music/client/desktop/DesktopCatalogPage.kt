@@ -67,6 +67,7 @@ internal fun DesktopCatalogPage(
     onSignIn: () -> Unit,
     onSetSaved: (CatalogId, Boolean, Boolean) -> Unit,
     onAddToPlaylist: (CatalogEntry.Track) -> Unit,
+    onAddAlbumToPlaylist: (CatalogEntry.Album, List<CatalogEntry.Track>) -> Unit,
     modifier: Modifier = Modifier,
     showPageHeader: Boolean = true,
     topInset: androidx.compose.ui.unit.Dp = 0.dp,
@@ -133,7 +134,10 @@ internal fun DesktopCatalogPage(
                     isPlaying && tracks.any { it.request.id == playingId }, signedIn, onPlaySelection,
                     onFavorite = { detail.setFollowing(!artwork.following) },
                     onAbout = { scope.launch { list.animateScrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } }, onSignIn = onSignIn,
-                    contentGutter = gutter, playlistComplete = !state.isLoading && state.continuationToken == null)
+                     contentGutter = gutter, playlistComplete = !state.isLoading && state.continuationToken == null,
+                     onAddAlbumToPlaylist = if (entry is CatalogEntry.Album && !state.isLoading && tracks.isNotEmpty()) {
+                         { onAddAlbumToPlaylist(entry, state.sections.flatMap { it.entries.filterIsInstance<CatalogEntry.Track>() }) }
+                     } else null)
                 else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(destination.title, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp)
                     Spacer(Modifier.weight(1f))

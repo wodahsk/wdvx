@@ -26,6 +26,8 @@ internal data class DesktopLocalSong(
     val playedAt: Long? = null,
 )
 
+internal data class DesktopPlaylistSelection(val title: String, val songs: List<DesktopLocalSong>)
+
 private fun DesktopLibraryTrack.toLocalSong(favourites: Set<CatalogId>): DesktopLocalSong {
     val playback = request()
     val artwork = artworkPath?.let { java.io.File(it).toURI().toString() } ?: playback.artworkUrl
@@ -58,6 +60,7 @@ internal data class DesktopLocalLibraryPage(
     val message: String? = null,
     val customAlbum: DesktopCustomAlbum? = null,
     val detailFavorite: Boolean? = null,
+    val albumSelection: DesktopPlaylistSelection? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -141,15 +144,18 @@ internal class DesktopLocalLibraryStateHolder(
         }
     }
 
-    suspend fun addToPlaylist(playlistId: String, song: DesktopLocalSong): Boolean {
-        song.catalogPlaylistRecord()?.let { writer.saveTracks(listOf(it)) }
-        return playlists.addSongs(playlistId, listOf(song.libraryId))
-    }
+    suspend fun addToPlaylist(playlistId: String, songs: List<DesktopLocalSong>): Boolean =
+        addSongs(songs) { playlistId }
 
-    suspend fun createPlaylistAndAdd(name: String, song: DesktopLocalSong): Boolean {
-        song.catalogPlaylistRecord()?.let { writer.saveTracks(listOf(it)) }
-        val playlistId = writer.createLocalPlaylist(name) ?: return false
-        return playlists.addSongs(playlistId, listOf(song.libraryId))
+    suspend fun createPlaylistAndAdd(name: String, songs: List<DesktopLocalSong>): Boolean =
+        addSongs(songs) { writer.createLocalPlaylist(name) }
+
+    private suspend fun addSongs(songs: List<DesktopLocalSong>, targetPlaylist: suspend () -> String?): Boolean {
+        if (songs.isEmpty()) return false
+        val catalogTracks = songs.mapNotNull(DesktopLocalSong::catalogPlaylistRecord)
+        if (catalogTracks.isNotEmpty()) writer.saveTracks(catalogTracks)
+        val playlistId = targetPlaylist() ?: return false
+        return playlists.addSongs(playlistId, songs.map(DesktopLocalSong::libraryId))
     }
 
     fun setFavorite(song: DesktopLocalSong) {
@@ -244,8 +250,14 @@ internal class DesktopLocalLibraryStateHolder(
             is DesktopLocalRoute.Artist -> artistKey(route.name) in media.index.favoriteArtistKeys
             else -> null
         }
+        val albumSelection = when (nav.route) {
+            is DesktopLocalRoute.Album, is DesktopLocalRoute.CustomAlbum -> DesktopPlaylistSelection(title, songs)
+            else -> null
+        }
+        val visiblePlaylists = if (collection == DesktopDestination.PLAYLISTS && query.isNotBlank()) {
+            playlists.filter { it.name.contains(query, true) }
+        } else playlists
         return DesktopLocalLibraryPage(nav.route, title, nav.history.isNotEmpty(), query, filtered, groups,
-            playlists.filter { query.isBlank() || it.name.contains(query, true) }, media, error, customAlbum,
-            detailFavorite)
+            visiblePlaylists, media, error, customAlbum, detailFavorite, albumSelection)
     }
 }

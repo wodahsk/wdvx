@@ -66,6 +66,7 @@ internal fun DesktopTabletDetailHeader(
     onSignIn: () -> Unit,
     contentGutter: Dp = 40.dp,
     playlistComplete: Boolean = false,
+    onAddAlbumToPlaylist: (() -> Unit)? = null,
 ) {
     val palette = desktopPalette()
     val controller: DesktopMusicController = koinInject()
@@ -145,8 +146,14 @@ internal fun DesktopTabletDetailHeader(
               if (entry is CatalogEntry.Album) DesktopAlbumFavoriteButton(entry)
             Box {
                  TabletCircle(DesktopGlyphKind.MORE, "More options", palette.foreground, palette.foreground.copy(alpha = 0.08f), 36.dp, { menu = true })
-                 dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
-                     if (entry is CatalogEntry.Playlist) {
+                  dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
+                      if (entry is CatalogEntry.Album) {
+                          dev.nucleusframework.macoscompose.components.DropdownMenuItem(enabled = onAddAlbumToPlaylist != null, onClick = {
+                              menu = false
+                              onAddAlbumToPlaylist?.invoke()
+                          }) { Text("Add to Playlist…") }
+                      }
+                      if (entry is CatalogEntry.Playlist) {
                          val media: DesktopMediaLibrary = koinInject()
                          val cover = rememberPlaylistCover(entry.id)
                          dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = {

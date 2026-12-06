@@ -199,8 +199,8 @@ LibraryMapper.libraryRecentActivity(innerTube)
         return ""
     }
 
-    override suspend fun addToPlaylist(playlistId: String, videoId: String) = runCatching {
-        innerTube.addToPlaylist(WEB_REMIX, playlistId, videoId)
+    override suspend fun addToPlaylist(playlistId: String, videoIds: List<String>) = runCatching {
+        innerTube.addToPlaylist(WEB_REMIX, playlistId, videoIds)
     }
 
     override suspend fun addPlaylistToPlaylist(playlistId: String, addPlaylistId: String) = runCatching {

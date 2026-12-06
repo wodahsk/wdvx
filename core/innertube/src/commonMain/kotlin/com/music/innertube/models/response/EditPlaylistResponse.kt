@@ -4,5 +4,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class EditPlaylistResponse(
-    val newHeader: BrowseResponse.Header?,
+    val newHeader: BrowseResponse.Header? = null,
+    val status: String? = null,
 )

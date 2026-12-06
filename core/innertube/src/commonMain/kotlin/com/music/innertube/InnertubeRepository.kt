@@ -78,7 +78,10 @@ interface InnertubeRepository {
     suspend fun likePlaylist(playlistId: String, like: Boolean): Result<HttpResponse>
     suspend fun subscribeChannel(channelId: String, subscribe: Boolean): Result<HttpResponse>
     suspend fun getChannelId(browseId: String): String
-    suspend fun addToPlaylist(playlistId: String, videoId: String): Result<HttpResponse>
+    suspend fun addToPlaylist(playlistId: String, videoId: String): Result<HttpResponse> =
+        addToPlaylist(playlistId, listOf(videoId))
+
+    suspend fun addToPlaylist(playlistId: String, videoIds: List<String>): Result<HttpResponse>
     suspend fun addPlaylistToPlaylist(playlistId: String, addPlaylistId: String): Result<HttpResponse>
     suspend fun removeFromPlaylist(playlistId: String, videoId: String, setVideoId: String): Result<HttpResponse>
     suspend fun moveSongPlaylist(playlistId: String, setVideoId: String, successorSetVideoId: String?): Result<HttpResponse>

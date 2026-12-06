@@ -19,6 +19,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DesktopGuestLibraryTest {
@@ -38,6 +39,7 @@ class DesktopGuestLibraryTest {
             album.artists, CatalogAlbumReference(album.id, album.title), 150_000, false, false, true,
         )
         val fromAnotherProvider = song.copy(id = CatalogId("module:example", song.id.value), title = "Other song")
+        val last = song.copy(id = CatalogId(YOUTUBE_MUSIC_PROVIDER, "last"), title = "Closing track")
 
         val first = buildMusicLibraryDatabase(Room.databaseBuilder<MusicLibraryDatabase>(databasePath))
         val writer = RoomPlaylistRepository(first)
@@ -55,10 +57,10 @@ class DesktopGuestLibraryTest {
             media.setFavoriteLocalAlbum("test artist\u0000local album", true).join()
             media.setFavoriteLocalAlbum(customAlbumKey("custom"), true).join()
             media.setFavoriteArtist("Test artist", true).join()
-            assertTrue(local.createPlaylistAndAdd("Minha playlist", song.toLocalSong()))
+            assertTrue(local.createPlaylistAndAdd("Minha playlist", listOf(song.toLocalSong())))
             val playlist = writer.observePlaylists(PlaylistOrder.NAME, false).first().single()
             assertTrue(playlist.isLocal)
-            assertTrue(local.addToPlaylist(playlist.id, fromAnotherProvider.toLocalSong()))
+            assertTrue(local.addToPlaylist(playlist.id, listOf(fromAnotherProvider.toLocalSong(), last.toLocalSong())))
             playlist.id
         } finally {
             local.close()
@@ -81,18 +83,55 @@ class DesktopGuestLibraryTest {
             val favourites = withTimeout(5_000) { library.state.first { it.songs.size == 1 } }
             assertEquals(song.id, favourites.songs.single().track.catalogId())
             library.openPlaylist(playlistId)
-            val playlist = withTimeout(5_000) { library.state.first { it.songs.size == 2 } }
-            assertEquals(listOf(song.id, fromAnotherProvider.id), playlist.songs.map { it.track.catalogId() })
+            val playlist = withTimeout(5_000) { library.state.first { it.songs.size == 3 } }
+            assertEquals(listOf(song.id, fromAnotherProvider.id, last.id), playlist.songs.map { it.track.catalogId() })
             assertEquals(song.artworkUrls.single(), playlist.songs.first().track.artworkUrl)
             assertTrue(playlist.songs.first().favorite)
             savedMedia.setFavoriteTrack(song, false).join()
-            val cleared = withTimeout(5_000) { library.state.first { it.songs.size == 2 && !it.songs.first().favorite } }
+            val cleared = withTimeout(5_000) { library.state.first { it.songs.size == 3 && !it.songs.first().favorite } }
             assertFalse(cleared.songs.first().favorite)
             assertFalse(savedMedia.state.value.index.tracks.single().favorite)
         } finally {
             library.close()
             savedMedia.close()
             reopened.close()
+        }
+    }
+
+    @Test
+    fun addsWholeLocalAlbumsInAlbumOrderEvenWhenTheDetailIsFiltered() = runBlocking {
+        val folder = temporary.newFolder("music")
+        val opening = DesktopLibraryTrack("opening", folder.resolve("first.wav").path, "Opening",
+            album = "Album", trackNumber = 1)
+        val closing = opening.copy(id = "closing", filePath = folder.resolve("last.wav").path, title = "Closing", trackNumber = 2)
+        val custom = DesktopCustomAlbum("reverse", "Reverse order", listOf(closing.playbackCatalogId(), opening.playbackCatalogId()))
+        val database = buildMusicLibraryDatabase(Room.databaseBuilder<MusicLibraryDatabase>(temporary.root.resolve("library.db").path))
+        val repo = RoomPlaylistRepository(database)
+        val media = DesktopMediaLibrary(temporary.root.resolve("media-index.json"), temporary.root.resolve("art"), repo)
+        val library = DesktopLocalLibraryStateHolder(media, repo, repo, Dispatchers.Default)
+        try {
+            media.cacheTracks(listOf(closing, opening))
+            media.updateIndex { it.copy(folders = listOf(folder.path), tracks = listOf(closing, opening), customAlbums = listOf(custom)) }
+            val existing = assertNotNull(repo.createLocalPlaylist("Already here"))
+            assertTrue(repo.addSongs(existing, listOf(closing.id)))
+
+            library.openGroup(DesktopLocalRoute.Album(assertNotNull(opening.albumGroupKey())))
+            library.search("Closing")
+            val detail = withTimeout(5_000) { library.state.first { it.albumSelection != null && it.query == "Closing" } }
+            assertEquals(listOf(closing.id), detail.songs.map { it.libraryId })
+            assertEquals(existing, detail.playlists.single().id)
+            assertTrue(library.addToPlaylist(existing, assertNotNull(detail.albumSelection).songs))
+            assertEquals(listOf(closing.id, opening.id, closing.id), repo.playlistSongIds(existing))
+
+            library.openGroup(DesktopLocalRoute.CustomAlbum(custom.id))
+            val edited = withTimeout(5_000) { library.state.first { it.albumSelection?.title == custom.title } }
+            assertTrue(library.createPlaylistAndAdd("New mix", assertNotNull(edited.albumSelection).songs))
+            val created = repo.observePlaylists(PlaylistOrder.NAME, false).first().single { it.name == "New mix" }
+            assertEquals(listOf(closing.id, opening.id), repo.playlistSongIds(created.id))
+        } finally {
+            library.close()
+            media.close()
+            database.close()
         }
     }
 }
