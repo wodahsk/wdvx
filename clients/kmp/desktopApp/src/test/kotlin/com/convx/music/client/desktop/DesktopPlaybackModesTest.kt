@@ -10,6 +10,42 @@ import org.junit.Test
 import kotlin.test.*
 
 class DesktopPlaybackModesTest {
+    @Test fun wholeManualBatchesPlayInOrderBeforeTheActiveShuffledAlbumResumes() = runBlocking {
+        val album = List(5) { PlaybackRequestTrack("local", "album-$it", "Album $it", emptyList()) }
+        val manual = List(3) { PlaybackRequestTrack("local", "manual-$it", "Manual $it", emptyList()) }
+        val controller = controller(PlaybackCheckpoint(album, currentIndex = 0, shuffleEnabled = true))
+        try {
+            withTimeout(5_000) { controller.playbackSnapshot.first { it.track != null } }
+            controller.appendQueue(manual.take(2))
+            controller.appendQueue(manual.drop(2))
+            val queue = controller.queueSnapshot.value
+            assertEquals(manual.map { it.id }, queue.entries.drop(queue.currentIndex + 1).take(3).map { it.id })
+            assertEquals(List(3) { PlaybackQueueOrigin.MANUAL }, queue.entries.drop(1).take(3).map { it.origin })
+            manual.forEach { track ->
+                controller.requestSkip(true)
+                assertEquals(track.id, controller.playbackSnapshot.value.track?.id)
+            }
+            controller.requestSkip(true)
+            assertTrue(album.drop(1).any { it.id == controller.playbackSnapshot.value.track?.id })
+        } finally { controller.close() }
+    }
+
+    @Test fun anEmptyQueueCanBeStartedAndPendingTracksSurviveChangingAlbums() = runBlocking {
+        val controller = controller(PlaybackCheckpoint())
+        val manual = List(2) { PlaybackRequestTrack("local", "queued-$it", "Queued $it", emptyList()) }
+        val context = PlaybackRequestTrack("local", "new", "New album", emptyList())
+        try {
+            controller.appendQueue(manual)
+            assertEquals(2, controller.playbackSnapshot.value.mediaItemCount)
+            controller.togglePlayPause()
+            assertEquals(manual.first().id, controller.playbackSnapshot.value.track?.id)
+            controller.playQueue(listOf(context), 0)
+            assertEquals(listOf(context.id, manual.last().id), controller.queueSnapshot.value.entries.map { it.id })
+            controller.requestSkip(true)
+            assertEquals(manual.last().id, controller.playbackSnapshot.value.track?.id)
+        } finally { controller.close() }
+    }
+
     @Test fun shuffleUsesItsOwnOrderForSkipAvailability() = runBlocking {
         val queue = List(5) { PlaybackRequestTrack("local", "$it", "Track $it", emptyList()) }
         val controller = controller(PlaybackCheckpoint(queue, currentIndex = queue.lastIndex))

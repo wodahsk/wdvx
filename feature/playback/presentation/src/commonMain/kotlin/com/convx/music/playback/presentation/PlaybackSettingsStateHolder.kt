@@ -62,6 +62,13 @@ class PlaybackSettingsStateHolder(
     fun setReducedMotion(enabled: Boolean) = updateSettings { it.copy(reducedMotion = enabled) }
     fun setDarkTheme(enabled: Boolean) = updateSettings { it.copy(darkTheme = enabled, appearance = it.appearance.copy(followSystemTheme = false)) }
     fun setRecordSearchHistory(enabled: Boolean) = updateSettings { it.copy(recordSearchHistory = enabled) }
+    fun recordSearch(query: String) {
+        val term = query.trim()
+        if (term.isNotEmpty()) updateSettings { settings ->
+            if (settings.recordSearchHistory) settings.copy(recentSearches = listOf(term) + settings.recentSearches) else settings
+        }
+    }
+
     fun clearSearchHistory() = updateSettings { it.copy(recentSearches = emptyList()) }
     fun setVolume(volume: Float) = updateSettings { it.copy(volume = volume).normalized() }
     fun setBitPerfectEnabled(enabled: Boolean) = updateSettings { it.copy(bitPerfectEnabled = enabled) }

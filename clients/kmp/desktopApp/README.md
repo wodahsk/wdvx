@@ -1,12 +1,12 @@
 # wdvx for desktop
 
-A music player for Linux and Windows, based on [Convx](https://github.com/cosmictaserdev-creator/Convx). It includes YouTube Music search, a local library, a playback queue, and lyrics. The desktop edition does not yet have all the Android features.
+A local music player for Linux and Windows, based on [Convx](https://github.com/cosmictaserdev-creator/Convx). **Search** and **Search local music** find songs in your library. Previously downloaded audio stays available under **Downloads**. Older playlist entries without a local file are retained, but are unavailable for playback.
 
 To move the window, drag the **wdvx** name in the sidebar or an empty area of the top bar.
 
 Playlist covers automatically use the first four different covers found in playlist order. Repeated covers are skipped, and adding, removing, or moving tracks updates the collage. Open a playlist and choose **Choose cover…** to use an image from your computer. **Use automatic cover** restores the collage. Custom covers are stored on this computer.
 
-You can save songs and albums on this computer without a YouTube account by clicking the star. Songs appear in **Favourite Songs**, and albums appear in **Albums**. To make a playlist, choose **New playlist** in **All Playlists**. You can also use **Add to Playlist** in a song's menu to create a playlist and add the track in one step. Playing catalog tracks still requires an internet connection unless you have downloaded them.
+Star songs and albums to save them on this computer. Songs appear in **Favourite Songs**, and albums appear in **Albums**. To make a playlist, choose **New playlist** in **All Playlists**, or choose **Add to Playlist…** in a song's menu to create a playlist and add the track in one step.
 
 ### Albums from your music folders
 
@@ -16,19 +16,19 @@ You can save songs and albums on this computer without a YouTube account by clic
 
 Use **Edit album** to change its name or tracks. **Delete album** removes the album and keeps the music files on your computer. Previously created albums remain available under **My albums**.
 
-Albums with metadata in local files or downloads appear automatically under **From your music**. Tracks follow the catalogue album order or the disc and track numbers in the file tags. When order metadata is missing, tracks are sorted by title. Star an album to place it in **Favourite albums** at the top.
+Albums with metadata in local files appear automatically under **From your music**. Tracks follow saved album positions or the disc and track numbers in the file tags. When order metadata is missing, tracks are sorted by title. Star an album to place it in **Favourite albums** at the top.
 
-Open an album and choose **Add to Playlist…** to append its tracks in album order to an existing playlist or a new one. For catalogue albums, find the action in **More options**. Local albums go to playlists on this computer. Catalogue albums go to local playlists when signed out and to editable YouTube Music playlists when signed in.
+Open an album and choose **Add to Playlist…** to append its tracks in album order to an existing playlist or a new one.
 
-Right-click an album or artist to use the same actions as on its detail page without opening it. This includes adding an entire album to a playlist and editing or deleting your own albums.
+Right-click a song, album, artist, or playlist to open its menu. Right-clicking a second item replaces the first menu. Choose **Add to Queue** on an album or playlist to queue all its available tracks in order. Manually queued tracks play after the current song and before the rest of the album or playlist, even when shuffle is on.
 
-In **Library → Artists**, you can browse the artists from your local and downloaded tracks without signing in. The list updates as you download or import music in the app. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
+In **Artists**, you can browse artists from your music files. If you copy files into a folder you have already added, use **Local Music → Rescan** to index them.
 
 Star an artist to place them in **Favourite artists** at the top of **Artists**.
 
 The **Albums** and **Artists** tabs wrap into rows as you resize the window. Scroll down to see the rest of your library.
 
-**History** shows the local date and time for tracks played on this computer. **Charts** shows plays, listening time in minutes, and counts of songs, artists, and albums listened to. Switch between **All time**, **This week**, **This month**, and **This year**. The week starts on Monday. Earlier totals are still available under **All time**; calendar-period data is recorded from v0.3.0 onward. Charts work in **Local mode** and stay on this computer.
+**History** shows the local date and time for tracks played on this computer. **Charts** shows plays, listening time in minutes, and counts of songs, artists, and albums listened to. Switch between **All time**, **This week**, **This month**, and **This year**. The week starts on Monday. Earlier totals are still available under **All time**; calendar-period data is recorded from v0.3.0 onward. Charts stay on this computer.
 
 ### Audio converter
 
@@ -55,13 +55,13 @@ On Windows, use `.\gradlew.bat` instead of `./gradlew`. The JARs are in `clients
 
 ## Package
 
-On the target platform, use `jpackage` from JDK 21. Copy the matching JAR to `input/wdvx.jar` and extract a full JRE 21 for that platform to `jre/`. Use Gradle's `packageVersion` as `--app-version`. wdvx uses the JRE's Java executable to open the sign-in browser in a separate process.
+On the target platform, use `jpackage` from JDK 21. Copy the matching JAR to `input/wdvx.jar` and extract a full JRE 21 for that platform to `jre/`. Use Gradle's `packageVersion` as `--app-version`.
 
 ```sh
 jpackage --type app-image --name wdvx --app-version X.Y.Z --input input --main-jar wdvx.jar --runtime-image jre --icon app_icons/wdvx.png
 ```
 
-On Windows, use `--icon app_icons/wdvx.ico`. The portable package includes Java. Open `wdvx.exe` on Windows or `bin/wdvx` on Linux. On Linux, saving your sign-in requires `secret-tool` and an active Secret Service in your session.
+On Windows, use `--icon app_icons/wdvx.ico`. The portable package includes Java. Open `wdvx.exe` on Windows or `bin/wdvx` on Linux.
 
 ## License and credits
 

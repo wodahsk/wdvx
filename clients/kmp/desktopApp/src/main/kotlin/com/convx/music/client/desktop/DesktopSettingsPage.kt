@@ -27,8 +27,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.convx.music.account.MusicAccountState
-import com.convx.music.account.presentation.MusicAccountStateHolder
 import com.convx.music.playback.presentation.LyricsStateHolder
 import com.convx.music.playback.presentation.PlaybackEqualizerSheet
 import com.convx.music.playback.presentation.PlaybackSettingsStateHolder
@@ -46,8 +44,6 @@ import kotlinx.coroutines.CancellationException
 internal fun DesktopSettingsPage(
     settings: PlaybackSettingsStateHolder,
     lyrics: LyricsStateHolder,
-    account: MusicAccountStateHolder,
-    onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = desktopPalette()
@@ -58,13 +54,12 @@ internal fun DesktopSettingsPage(
     var integrationMessage by remember { mutableStateOf<String?>(null) }
     var registering by remember { mutableStateOf(false) }
     val state by settings.state.collectAsState()
-    val accountState by account.state.collectAsState()
     val error by settings.errorMessage.collectAsState()
     var equalizer by remember { mutableStateOf(false) }
     var diy by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf("Playback") }
     var categoryMenu by remember { mutableStateOf(false) }
-    val sections = listOf("Account", "Last.fm", "Playback", "Lyrics", "Appearance", "Player", "Storage", "Audio Converter", "Desktop", "Modules", "Network music", "Privacy")
+    val sections = listOf("Last.fm", "Playback", "Lyrics", "Appearance", "Player", "Storage", "Audio Converter", "Desktop", "Modules", "Network music", "Privacy")
     Box(modifier, contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 880.dp).fillMaxHeight().fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(start = 32.dp, top = 24.dp, end = 32.dp, bottom = 112.dp),
@@ -88,7 +83,7 @@ internal fun DesktopSettingsPage(
             }
             key(category) {
                 val section = category
-                Text(if (section == "Account") "ACCOUNT & INTEGRATIONS" else section.uppercase(),
+                 Text(section.uppercase(),
                     color = palette.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 2.dp))
                 Column(Modifier.fillMaxWidth().background(palette.surface, RoundedCornerShape(18.dp)).padding(16.dp),
@@ -110,6 +105,9 @@ internal fun DesktopSettingsPage(
                         }
                     }
                     "Lyrics" -> {
+                        SettingRow("Offline lyrics", "Use embedded lyrics and local lyric files.") {
+                            NucleusSwitch(state.localMode, settings::setLocalMode)
+                        }
                         SettingRow("Text size", "${state.lyricsFontSize.toInt()} pt") {
                             SettingAction("−") { settings.setLyricsFontSize(state.lyricsFontSize - 2f) }
                             SettingAction("+") { settings.setLyricsFontSize(state.lyricsFontSize + 2f) }
@@ -132,7 +130,7 @@ internal fun DesktopSettingsPage(
                     "Player" -> SettingRow("Player customization", "Reorder sections, place stickers, replace control icons, and share a preset.") {
                         SettingAction("Open editor") { diy = true }
                     }
-                    "Storage" -> DesktopStorageSettings(settings)
+                    "Storage" -> DesktopStorageSettings()
                     "Audio Converter" -> DesktopAudioConverterSettings()
                     "Last.fm" -> DesktopLastFmSettings(settings)
                     "Desktop" -> {
@@ -161,15 +159,6 @@ internal fun DesktopSettingsPage(
                         SettingRow("Recent searches", "${state.recentSearches.size} saved searches") {
                             SettingAction("Clear") { settings.clearSearchHistory() }
                         }
-                    }
-                    "Account" -> {
-                        val signedIn = accountState.account as? MusicAccountState.SignedIn
-                        SettingRow("YouTube Music", signedIn?.account?.name ?: "Not signed in") {
-                            SettingAction(if (signedIn == null) "Sign in" else "Sign out") {
-                                if (signedIn == null) onSignIn() else account.signOut()
-                            }
-                        }
-                        accountState.message?.let { SettingText(it, 13) }
                     }
                 }
                 }

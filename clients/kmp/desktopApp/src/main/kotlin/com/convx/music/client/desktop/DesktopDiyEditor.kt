@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
-import com.convx.music.catalog.presentation.RemoteArtwork
 import com.convx.music.playback.*
 import com.convx.music.playback.presentation.PlaybackSettingsStateHolder
 import org.koin.compose.koinInject

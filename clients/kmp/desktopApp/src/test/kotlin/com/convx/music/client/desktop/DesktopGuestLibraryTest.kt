@@ -20,13 +20,14 @@ import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopGuestLibraryTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun savesFavouriteSongsAlbumsAndPlaylistEntriesAcrossRestartsWithoutAnAccount() = runBlocking {
+    fun keepsOfflinePlaylistTracksButDoesNotExposeRemovedStreamsAfterRestart() = runBlocking {
         val index = temporary.newFile("media-index.json").apply { writeText("""{"folders":["previous-folder"]}""") }
         val artwork = temporary.root.resolve("artwork")
         val databasePath = temporary.root.resolve("library.db").path
@@ -38,7 +39,7 @@ class DesktopGuestLibraryTest {
             CatalogId(YOUTUBE_MUSIC_PROVIDER, "shared:id"), "Test song", listOf("https://example.com/cover.png"),
             album.artists, CatalogAlbumReference(album.id, album.title), 150_000, false, false, true,
         )
-        val fromAnotherProvider = song.copy(id = CatalogId("module:example", song.id.value), title = "Other song")
+        val fromAnotherProvider = song.copy(id = CatalogId("spine:example", song.id.value), title = "Other song")
         val last = song.copy(id = CatalogId(YOUTUBE_MUSIC_PROVIDER, "last"), title = "Closing track")
 
         val first = buildMusicLibraryDatabase(Room.databaseBuilder<MusicLibraryDatabase>(databasePath))
@@ -83,12 +84,13 @@ class DesktopGuestLibraryTest {
             val favourites = withTimeout(5_000) { library.state.first { it.songs.size == 1 } }
             assertEquals(song.id, favourites.songs.single().track.catalogId())
             library.openPlaylist(playlistId)
-            val playlist = withTimeout(5_000) { library.state.first { it.songs.size == 3 } }
-            assertEquals(listOf(song.id, fromAnotherProvider.id, last.id), playlist.songs.map { it.track.catalogId() })
-            assertEquals(song.artworkUrls.single(), playlist.songs.first().track.artworkUrl)
+            val playlist = withTimeout(5_000) { library.state.first { it.songs.size == 2 } }
+            assertEquals(listOf(song.id, fromAnotherProvider.id), playlist.songs.map { it.track.catalogId() })
+            assertEquals(3, repo.playlistSongIds(playlistId).size)
+            assertNull(playlist.songs.first().track.artworkUrl)
             assertTrue(playlist.songs.first().favorite)
             savedMedia.setFavoriteTrack(song, false).join()
-            val cleared = withTimeout(5_000) { library.state.first { it.songs.size == 3 && !it.songs.first().favorite } }
+            val cleared = withTimeout(5_000) { library.state.first { it.songs.size == 2 && !it.songs.first().favorite } }
             assertFalse(cleared.songs.first().favorite)
             assertFalse(savedMedia.state.value.index.tracks.single().favorite)
         } finally {

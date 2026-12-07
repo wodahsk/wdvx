@@ -59,7 +59,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.convx.music.catalog.presentation.RemoteArtwork
 import com.convx.music.playback.PlaybackRepeatMode
 import com.convx.music.playback.PlaybackSnapshot
 import com.convx.music.playback.PlayerStyle
@@ -113,7 +112,7 @@ internal fun DesktopExpandedPlayer(
         tween(if (appearancePreferences.reducedMotion) 0 else 260), label = "Player artwork playback state")
     val focus = remember { FocusRequester() }
     LaunchedEffect(editor) { if (editor == null) focus.requestFocus() }
-    DesktopArtistTheme(true, DesktopDetailArtwork(backgroundRgb = artworkColor)) {
+    DesktopArtworkTheme(artworkColor) {
     val palette = desktopPalette()
     BoxWithConstraints(modifier.background(palette.background).focusRequester(focus).onPreviewKeyEvent {
         if (editor != null || it.type != KeyEventType.KeyDown) false else when {
@@ -129,7 +128,7 @@ internal fun DesktopExpandedPlayer(
         val referenceLayout = !wide && editor == null && customization.order == PlayerSection.entries.toList()
         val coverSize = minOf(if (wide) maxWidth * .43f else maxWidth * .56f,
             if (referenceLayout) (maxHeight - 320.dp).coerceAtLeast(180.dp) else maxHeight * if (wide) .74f else .62f, 600.dp)
-        RemoteArtwork(track?.artworkUrl, Modifier.fillMaxSize().blur(110.dp).graphicsLayer { alpha = .24f })
+        DesktopArtwork(track?.artworkUrl, Modifier.fillMaxSize().blur(110.dp).graphicsLayer { alpha = .24f })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
             palette.background.copy(alpha = .2f), palette.background.copy(alpha = .65f)))))
         Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 14.dp)) {
@@ -152,7 +151,7 @@ internal fun DesktopExpandedPlayer(
                 val artwork: @Composable () -> Unit = {
                     Box(shared.artwork.size(coverSize).graphicsLayer { scaleX = artworkScale; scaleY = artworkScale }.shadow(32.dp, artworkShape)
                         .clip(artworkShape).background(palette.surface)) {
-                        RemoteArtwork(track?.artworkUrl, Modifier.fillMaxSize())
+                        DesktopArtwork(track?.artworkUrl, Modifier.fillMaxSize())
                     }
                 }
                 val section: @Composable (PlayerSection) -> Unit = { part ->
@@ -175,8 +174,6 @@ internal fun DesktopExpandedPlayer(
                                 var menu by remember { mutableStateOf(false) }
                                 PlayerGlyphButton(DesktopGlyphKind.MORE, "Playback options", size = 32, icon = 17, onClick = { menu = true })
                                 dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
-                                    DesktopDownloadAction(track?.playbackRequest(playback.durationMs),
-                                        menuItem = true, onAction = { menu = false })
                                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { onCrossfade(); menu = false }) { Text(if (crossfade) "Turn Off Crossfade" else "Crossfade") }
                                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { onAutoMix(); menu = false }) { Text(if (autoMix) "Turn Off AutoMix" else "AutoMix") }
                                     dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { onEqualizer(); menu = false }) { Text("Equalizer") }
@@ -202,7 +199,6 @@ internal fun DesktopExpandedPlayer(
                         DesktopPlayerVolume(controller, compact = referenceLayout)
                         }
                         PlayerSection.ACTION_ROW -> Row(Modifier.fillMaxWidth().then(sectionBounds(part)), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            DesktopDownloadAction(track?.playbackRequest(playback.durationMs), size = 40)
                             Spacer(Modifier.width(18.dp))
                             PlayerGlyphButton(DesktopGlyphKind.CROSSFADE, "Crossfade", crossfade, onClick = onCrossfade)
                             Spacer(Modifier.width(18.dp))

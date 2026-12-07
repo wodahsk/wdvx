@@ -1,5 +1,6 @@
 package com.convx.music.client.desktop
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +37,7 @@ internal fun DesktopSearchToolbar(
     onForward: () -> Unit,
     onReload: () -> Unit,
     backdrop: LayerBackdrop,
+    glass: Boolean,
     onCloseWindow: () -> Unit,
     onMinimizeWindow: () -> Unit,
     onZoomWindow: () -> Unit,
@@ -46,7 +48,7 @@ internal fun DesktopSearchToolbar(
     val iconAccent = desktopAccentForeground(colors.accent, icon = true)
     val iconColors = remember(colors, iconAccent) { colors.copy(accent = iconAccent) }
     Box(modifier.fillMaxWidth().height(72.dp)) {
-        Box(Modifier.matchParentSize()
+        if (glass) Box(Modifier.matchParentSize()
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
@@ -55,6 +57,8 @@ internal fun DesktopSearchToolbar(
             .liquidGlass(backdrop, RectangleShape, LiquidGlassMaterials.MiniPlayer.copy(
                 tint = palette.background.copy(alpha = .72f), blurRadius = 24.dp,
                 saturation = 1.5f, refractionAmount = 0.dp, chromaticAberration = false)))
+        else Box(Modifier.matchParentSize().background(
+            Brush.verticalGradient(0f to palette.background, .7f to palette.background, 1f to Color.Transparent)))
         Row(Modifier.fillMaxWidth().height(56.dp).windowDragArea().padding(start = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             CompositionLocalProvider(LocalColorScheme provides iconColors) {
@@ -67,7 +71,7 @@ internal fun DesktopSearchToolbar(
             }
             Spacer(Modifier.weight(1f))
             SearchField(query, onQueryChange, Modifier.widthIn(max = 560.dp).weight(8f), onSubmit,
-                placeholder = "Search music", compact = true)
+                 placeholder = "Search local music", label = "Search local music", compact = true)
             Spacer(Modifier.weight(1f))
             PlayerGlyphButton(DesktopGlyphKind.RELOAD, "Reload", size = 32, icon = 16, onClick = onReload)
             Spacer(Modifier.weight(.7f))

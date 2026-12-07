@@ -43,8 +43,11 @@ class DesktopPreviewPersistenceTest {
             assertEquals(DesktopDownloadStatus.COMPLETE, reopened.state.value.index.downloads.single().status)
             val offline = DesktopLocalAudioStreamResolver(object : AudioStreamResolver {
                 override suspend fun resolve(track: PlaybackRequestTrack): Result<PlaybackAudioStream> = error("Offline playback must not contact a provider")
-            }, reopened, FixedPlaybackSettings(PlaybackSettings(localMode = true)))
-            assertEquals("audio/webm", offline.resolve(original).getOrThrow().mimeType)
+             }, reopened)
+             assertEquals("audio/webm", offline.resolve(original).getOrThrow().mimeType)
+             val restored = reopened.restorePlaybackQueue(listOf(original, original.copy(id = "unavailable")))
+             assertEquals(original, restored.first())
+             assertNull(restored.last())
         } finally { reopened.close() }
     }
 

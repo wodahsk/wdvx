@@ -54,7 +54,7 @@ internal data class DesktopLibraryTrack(
     fun albumMetadata(): PlaybackAlbum? = downloadedFrom?.album?.takeIf { it.title.isNotBlank() }
         ?: album?.trim()?.takeIf(String::isNotEmpty)?.let { PlaybackAlbum(it) }
 
-    fun request() = downloadedFrom?.copy(album = albumMetadata()) ?: PlaybackRequestTrack(
+    fun request() = downloadedFrom?.copy(album = albumMetadata(), artworkUrl = artworkPath?.let { File(it).toURI().toString() }) ?: PlaybackRequestTrack(
         LOCAL_MUSIC_PROVIDER, id, title, artists, durationMs, artworkPath?.let { File(it).toURI().toString() },
         album = albumMetadata(),
     )
@@ -223,30 +223,6 @@ internal class DesktopMediaLibrary(
         playlistCoverFile(previous)?.delete()
     }
 
-    suspend fun cacheArtwork(url: String?): String? = withContext(Dispatchers.IO) {
-        if (url.isNullOrBlank() || !url.startsWith("https://")) return@withContext null
-        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
-        val destination = File(artworkDirectory, "download-$digest.jpg")
-        if (destination.isFile) return@withContext destination.path
-        for (candidate in com.convx.music.designsystem.artworkUrlCandidates(url, 768)) {
-            ensureActive()
-            val connection = try { java.net.URI(candidate).toURL().openConnection() as java.net.HttpURLConnection } catch (_: Exception) { continue }
-            try {
-                connection.connectTimeout = 5_000
-                connection.readTimeout = 5_000
-                if (connection.responseCode != 200 || !connection.contentType.orEmpty().startsWith("image/")) continue
-                val bytes = connection.inputStream.use { it.readNBytes(4 * 1024 * 1024 + 1) }
-                if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) continue
-                artworkDirectory.mkdirs()
-                destination.writeBytes(bytes)
-                return@withContext destination.path
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { }
-            finally { connection.disconnect() }
-        }
-        null
-    }
-
     suspend fun cacheTracks(tracks: List<DesktopLibraryTrack>) {
         writer.saveTracks(tracks.map { track -> PlaylistSyncTrack(track.id, track.title,
             track.artists.map { PlaylistSyncArtist(null, it) }, track.durationMs?.div(1_000)?.toInt(),
@@ -280,30 +256,18 @@ internal class DesktopMediaLibrary(
         }
     }
 
-    suspend fun updateAlbumOrder(album: CatalogId, positions: Map<CatalogId, Int>) = withContext(Dispatchers.IO) {
-        updateIndex { index ->
-            val tracks = index.tracks.map { track ->
-                if (track.catalogAlbumId() != album) track
-                else track.copy(
-                    catalogAlbumPosition = positions[track.playbackCatalogId()] ?: track.catalogAlbumPosition,
-                    catalogAlbumOrderChecked = true,
-                )
+    suspend fun restorePlaybackQueue(queue: List<PlaybackRequestTrack>): List<PlaybackRequestTrack?> {
+        awaitReady()
+        val files = state.value.index.tracks.associateBy(DesktopLibraryTrack::playbackCatalogId)
+        return queue.map { track ->
+            val local = files[track.catalogId()]
+            when {
+                local != null -> local.request().copy(queueOrigin = track.queueOrigin)
+                track.providerId == LOCAL_MUSIC_PROVIDER ->
+                    track.copy(artworkUrl = track.artworkUrl?.let(::desktopLocalArtworkUri))
+                track.providerId.isExternalDesktopProvider() -> track
+                else -> null
             }
-            if (tracks == index.tracks) index else index.copy(tracks = tracks)
-        }
-    }
-
-    suspend fun updateDownloadAlbums(checkedIds: Set<String>, albums: Map<String, PlaybackAlbum>) = withContext(Dispatchers.IO) {
-        updateIndex { index ->
-            val tracks = index.tracks.map { track ->
-                val request = track.downloadedFrom
-                if (request?.providerId != YOUTUBE_MUSIC_PROVIDER || request.id !in checkedIds || track.albumMetadata() != null) track
-                else {
-                    val album = albums[request.id]
-                    track.copy(album = album?.title, downloadedFrom = request.copy(album = album), catalogAlbumChecked = true)
-                }
-            }
-            if (tracks == index.tracks) index else index.copy(tracks = tracks)
         }
     }
 

@@ -42,7 +42,6 @@ internal fun DesktopAppearanceSettings(settings: PlaybackSettingsStateHolder) {
     var message by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Appearance", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        ThemeToggle("Show Home filter tabs", appearance.showHomeFilters) { value -> settings.updateAppearance { it.copy(showHomeFilters = value) } }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MediaButton(if (appearance.followSystemTheme) "✓ System" else "System") { settings.updateAppearance { it.copy(followSystemTheme = true) } }
             MediaButton(if (!appearance.followSystemTheme && !preferences.darkTheme) "✓ Light" else "Light") { settings.setDarkTheme(false) }

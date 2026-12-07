@@ -84,11 +84,10 @@ class DesktopMediaLibraryTest {
         val reopened = DesktopMediaLibrary(index, File(temporary.root, "art"), writer)
         reopened.awaitReady()
         assertTrue(reopened.state.value.index.tracks.single().favorite)
-        val offline = FixedPlaybackSettings(PlaybackSettings(localMode = true))
         var onlineCalls = 0
         val resolver = DesktopLocalAudioStreamResolver(object : AudioStreamResolver {
             override suspend fun resolve(track: PlaybackRequestTrack): Result<PlaybackAudioStream> { onlineCalls++; return Result.failure(Exception("Network must not be used")) }
-        }, reopened, offline)
+        }, reopened)
         val stream = resolver.resolve(track.request()).getOrThrow()
         assertEquals(audio.canonicalFile, File(URI(stream.url)).canonicalFile)
         assertEquals(0, onlineCalls)

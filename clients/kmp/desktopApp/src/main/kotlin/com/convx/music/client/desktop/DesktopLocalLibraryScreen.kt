@@ -1,6 +1,5 @@
 package com.convx.music.client.desktop
 
-import dev.nucleusframework.macoscompose.components.DropdownMenu
 import dev.nucleusframework.macoscompose.components.PushButton
 import dev.nucleusframework.macoscompose.components.PushButtonStyle
 import dev.nucleusframework.macoscompose.components.SmallDialog as NucleusDialog
@@ -35,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.convx.music.catalog.CatalogId
-import com.convx.music.catalog.presentation.RemoteArtwork
 import com.convx.music.library.PlaylistSummary
 import com.convx.music.playback.presentation.PlaybackSettingsStateHolder
 import kotlinx.coroutines.CancellationException
@@ -54,27 +52,22 @@ internal fun DesktopLocalLibraryScreen(
     holder: DesktopLocalLibraryStateHolder,
     onLibraryDialog: (DesktopLibraryDialog) -> Unit,
     modifier: Modifier = Modifier,
-    showSearchHeader: Boolean = true,
+    recentSearches: List<String> = emptyList(),
+    onRecentSearch: (String) -> Unit,
     topInset: Dp = 0.dp,
 ) {
     val palette = desktopPalette()
     val page by holder.state.collectAsState()
     val media: DesktopMediaLibrary = koinInject()
-    val downloads: DesktopDownloadManager = koinInject()
     val player: DesktopMusicController = koinInject()
     val now by remember(player) {
         player.playbackSnapshot.map { snapshot ->
             DesktopLocalNow(snapshot.track?.let { CatalogId(it.providerId, it.id) }, snapshot.isPlaying)
         }.distinctUntilChanged()
     }.collectAsState(DesktopLocalNow())
-    var playlistName by remember { mutableStateOf<String?>(null) }
-    var renaming by remember { mutableStateOf(false) }
-    var deletingPlaylist by remember { mutableStateOf(false) }
-    var deletingDownload by remember { mutableStateOf<DesktopDownload?>(null) }
+    var creatingPlaylist by remember { mutableStateOf(false) }
     var chartCategory by remember { mutableStateOf(0) }
     var chartPeriod by remember { mutableStateOf(DesktopListeningPeriod.ALL_TIME) }
-    val playlistId = (page.route as? DesktopLocalRoute.Playlist)?.id
-    fun play(index: Int, shuffle: Boolean = false) = player.playLocalSongs(page.songs, shuffle, index)
     val reduced = LocalDesktopReducedMotion.current
     androidx.compose.animation.AnimatedContent(targetState = page, contentKey = { it.route },
         transitionSpec = {
@@ -86,6 +79,8 @@ internal fun DesktopLocalLibraryScreen(
     val list = rememberLazyListState()
     val collection = (page.route as? DesktopLocalRoute.Collection)?.destination
     val detail = page.route !is DesktopLocalRoute.Collection
+    val playlistId = (page.route as? DesktopLocalRoute.Playlist)?.id
+    fun play(index: Int, shuffle: Boolean = false) = player.playLocalSongs(page.songs, shuffle, index)
     val stats = if (collection == DesktopDestination.CHARTS) {
         val index = page.media.index
         val today = LocalDate.now()
@@ -97,17 +92,22 @@ internal fun DesktopLocalLibraryScreen(
         val columns = libraryGridColumns(maxWidth - 80.dp)
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(40.dp, topInset + 24.dp, 40.dp, 112.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (showSearchHeader && !detail) item(key = "header") {
+             if (!detail) item(key = "header") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(page.title, modifier = Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (collection == DesktopDestination.PLAYLISTS) MediaButton("New playlist") { playlistName = ""; renaming = false }
-                    if (collection == DesktopDestination.LOCAL_MUSIC || collection == DesktopDestination.HOME) MediaButton("Add music folder") { chooseMediaFolder(media::addFolder) }
-                    if (collection == DesktopDestination.DOWNLOADS) MediaButton("Choose folder") { chooseMediaFolder(downloads::setDirectory) }
+                     if (collection == DesktopDestination.PLAYLISTS) MediaButton("New playlist") { creatingPlaylist = true }
+                     if (collection == DesktopDestination.LOCAL_MUSIC) MediaButton("Add music folder") { chooseMediaFolder(media::addFolder) }
                 }
             }
-            if (showSearchHeader && collection !in listOf(DesktopDestination.DOWNLOADS, DesktopDestination.CHARTS)) item(key = "search") {
-                SearchField(page.query, holder::search, Modifier.fillMaxWidth())
-            }
+             if (collection != DesktopDestination.SEARCH && collection != DesktopDestination.CHARTS) item(key = "search") {
+                 SearchField(page.query, holder::search, Modifier.fillMaxWidth())
+             }
+             if (collection == DesktopDestination.SEARCH && page.query.isBlank() && recentSearches.isNotEmpty()) item(key = "recent-searches") {
+                 Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                     Text("Recently searched", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                     recentSearches.take(3).forEach { term -> MediaButton(term) { onRecentSearch(term) } }
+                 }
+             }
             if (detail) item(key = "detail") {
                 Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 30.dp), horizontalArrangement = Arrangement.spacedBy(34.dp), verticalAlignment = Alignment.CenterVertically) {
                      if (playlistId != null) DesktopLocalPlaylistCover(playlistId, Modifier.size(240.dp))
@@ -124,15 +124,23 @@ internal fun DesktopLocalLibraryScreen(
                                    }
                                 }
                          }
-                          page.albumSelection?.let { album ->
-                              MediaButton("Add to Playlist…", enabled = album.songs.isNotEmpty()) {
-                                  onLibraryDialog(DesktopLibraryDialog.AddToPlaylist(album))
+                          if (playlistId != null || page.albumSelection != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                              verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                              MediaButton("Add to Queue", enabled = page.queueSongs.isNotEmpty()) {
+                                  player.appendQueue(page.queueSongs.map { it.track })
                               }
-                         }
-                          if (playlistId != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                             MediaButton("Rename") { playlistName = page.title; renaming = true }
-                             MediaButton("Delete") { deletingPlaylist = true }
-                         }
+                              page.albumSelection?.let { album ->
+                                  MediaButton("Add to Playlist…", enabled = album.songs.isNotEmpty()) {
+                                      onLibraryDialog(DesktopLibraryDialog.AddToPlaylist(album))
+                                  }
+                              }
+                          }
+                          page.playlists.firstOrNull { it.id == playlistId }?.let { playlist ->
+                              Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                  MediaButton("Rename", enabled = playlist.isEditable) { onLibraryDialog(DesktopLibraryDialog.RenamePlaylist(playlist)) }
+                                  MediaButton("Delete", enabled = playlist.isEditable) { onLibraryDialog(DesktopLibraryDialog.DeletePlaylist(playlist)) }
+                              }
+                          }
                          if (playlistId != null) {
                              val id = localPlaylistCoverId(playlistId)
                              val cover = rememberPlaylistCover(id)
@@ -177,38 +185,6 @@ internal fun DesktopLocalLibraryScreen(
             }
             if (collection == DesktopDestination.CHARTS) {
                 stats?.let { listeningChartItems(it, chartPeriod, { chartPeriod = it }, chartCategory) { chartCategory = it } }
-            } else if (collection == DesktopDestination.DOWNLOADS) {
-                item(key = "download-actions") { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MediaButton("Resume all", onClick = downloads::resumeAll)
-                    MediaButton("Pause all", onClick = downloads::pauseAll)
-                    val folder = page.media.index.downloadDirectory ?: File(System.getProperty("user.home"), "Music/Convx/Downloads").path
-                     Text(folder, color = palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                 } }
-                 if (page.media.index.downloads.isEmpty()) item(key = "empty-downloads") {
-                     Text("Choose Download from a song's menu to listen offline.", color = palette.muted, fontSize = 15.sp)
-                }
-                itemsIndexed(page.media.index.downloads, key = { _, item -> DesktopDownloadManager.key(item.track) }) { _, download ->
-                    DownloadRow(download, { downloads.pause(DesktopDownloadManager.key(download.track)) },
-                        { downloads.resume(DesktopDownloadManager.key(download.track)) }, { deletingDownload = download },
-                        { player.playTrack(download.track) })
-                }
-            } else if (collection == DesktopDestination.HOME && page.query.isBlank()) {
-                val tracks = page.media.index.tracks
-                val shelves = listOf("Recently Added" to tracks.sortedByDescending { it.addedAt }.take(20),
-                    "Listen Again" to tracks.filter { it.lastPlayedAt != null }.sortedByDescending { it.lastPlayedAt }.take(20),
-                    "Your Favorites" to tracks.filter { it.favorite }.take(20),
-                    "Most Played" to tracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(20))
-                shelves.filter { it.second.isNotEmpty() }.forEach { (title, songs) -> item(key = "shelf:$title") {
-                    Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            itemsIndexed(songs, key = { _, track -> track.id }) { index, track ->
-                                LocalArtworkCard(track.title, track.artists.joinToString(), track.artworkPath) { player.playQueue(songs.map { it.request() }, index) }
-                            }
-                        }
-                    }
-                } }
-                if (tracks.isEmpty()) item(key = "empty-home") { EmptyMusicLibrary(media) }
             } else if (collection == DesktopDestination.ALBUMS) {
                  desktopAlbumShelves(page.media.index, page.groups, holder, columns, onLibraryDialog)
             } else if (collection == DesktopDestination.ARTISTS) {
@@ -217,9 +193,11 @@ internal fun DesktopLocalLibraryScreen(
             } else if (collection == DesktopDestination.PLAYLISTS) {
                 item(key = "playlists") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                         itemsIndexed(page.playlists, key = { _, playlist -> playlist.id }) { _, playlist ->
-                             LocalArtworkCard(playlist.name, "${playlist.songCount} songs", playlist.artworkUrls.firstOrNull(),
-                                 playlistId = playlist.id) { holder.openPlaylist(playlist.id) }
+                          itemsIndexed(page.playlists.filter { it.name.contains(page.query, ignoreCase = true) }, key = { _, playlist -> playlist.id }) { _, playlist ->
+                              DesktopPlaylistMenu(playlist, holder, onLibraryDialog) { onContextMenu ->
+                                  LocalArtworkCard(playlist.name, "${playlist.songCount} songs", playlist.artworkUrls.firstOrNull(),
+                                      playlistId = playlist.id, onContextMenu = onContextMenu) { holder.openPlaylist(playlist.id) }
+                              }
                          }
                     }
                 }
@@ -230,7 +208,9 @@ internal fun DesktopLocalLibraryScreen(
                           page.route is DesktopLocalRoute.CustomAlbum -> Text("No songs in this album are currently available.", color = palette.muted, fontSize = 14.sp)
                           detail -> Text("No songs here yet. Use Add to Playlist from a song's menu.", color = palette.muted, fontSize = 14.sp)
                           collection == DesktopDestination.LIKED -> Text("No favourite songs yet. Use the star next to a song.", color = palette.muted, fontSize = 15.sp)
-                          collection == DesktopDestination.HISTORY -> Text("Play a song to start your listening history.", color = palette.muted, fontSize = 15.sp)
+                           collection == DesktopDestination.HISTORY -> Text("Play a song to start your listening history.", color = palette.muted, fontSize = 15.sp)
+                           collection == DesktopDestination.DOWNLOADS -> Text("No saved downloads on this device.", color = palette.muted, fontSize = 15.sp)
+                           page.query.isNotBlank() -> Text("No local songs match this search.", color = palette.muted, fontSize = 15.sp)
                          else -> EmptyMusicLibrary(media)
                      }
                 }
@@ -247,22 +227,18 @@ internal fun DesktopLocalLibraryScreen(
             style = ScrollbarStyle(16.dp, 6.dp, RoundedCornerShape(3.dp), 120, palette.foreground.copy(alpha = 0.16f), palette.foreground.copy(alpha = 0.34f)))
     }
     }
-    playlistName?.let { initial -> MediaTextDialog(if (renaming) "Rename playlist" else "New playlist", initial, { playlistName = null }) { name ->
-        if (renaming && playlistId != null) holder.renamePlaylist(playlistId, name) else holder.createPlaylist(name)
-        playlistName = null
-    } }
-    if (deletingPlaylist && playlistId != null) MediaConfirmDialog("Delete ${page.title}?", "This removes the playlist. Your music files stay on disk.", { deletingPlaylist = false }) {
-        holder.deletePlaylist(playlistId); deletingPlaylist = false
-    }
-    deletingDownload?.let { download -> MediaConfirmDialog("Delete download?", "The offline copy of ${download.track.title} will be removed from disk.", { deletingDownload = null }) {
-        downloads.remove(DesktopDownloadManager.key(download.track), deleteFile = true); deletingDownload = null
-    } }
+     if (creatingPlaylist) MediaTextDialog("New playlist", "", { creatingPlaylist = false }) { name ->
+         holder.createPlaylist(name)
+         creatingPlaylist = false
+     }
 }
 
 internal sealed interface DesktopLibraryDialog {
     data class AddToPlaylist(val selection: DesktopPlaylistSelection) : DesktopLibraryDialog
     data class EditAlbum(val album: DesktopCustomAlbum) : DesktopLibraryDialog
     data class DeleteAlbum(val album: DesktopCustomAlbum) : DesktopLibraryDialog
+    data class RenamePlaylist(val playlist: PlaylistSummary) : DesktopLibraryDialog
+    data class DeletePlaylist(val playlist: PlaylistSummary) : DesktopLibraryDialog
 }
 
 @Composable
@@ -283,6 +259,15 @@ internal fun DesktopLibraryDialogContent(
         is DesktopLibraryDialog.DeleteAlbum -> MediaConfirmDialog("Delete ${dialog.album.title}?",
             "This removes the album. Your music files stay on disk.", onDismiss) {
             holder.deleteCustomAlbum(dialog.album.id)
+            onDismiss()
+        }
+        is DesktopLibraryDialog.RenamePlaylist -> MediaTextDialog("Rename playlist", dialog.playlist.name, onDismiss) {
+            holder.renamePlaylist(dialog.playlist.id, it)
+            onDismiss()
+        }
+        is DesktopLibraryDialog.DeletePlaylist -> MediaConfirmDialog("Delete ${dialog.playlist.name}?",
+            "This removes the playlist. Your music files stay on disk.", onDismiss) {
+            holder.deletePlaylist(dialog.playlist.id)
             onDismiss()
         }
     }
@@ -310,30 +295,18 @@ internal fun LazyListScope.desktopAlbumShelves(
     holder: DesktopLocalLibraryStateHolder,
     columns: Int,
     onLibraryDialog: (DesktopLibraryDialog) -> Unit,
-    catalogActions: DesktopCatalogGroupActions? = null,
 ) {
     val (favorites, other) = groups.partition { it.favorite }
     val (custom, automatic) = other.partition { it.route is DesktopLocalRoute.CustomAlbum }
-    val catalogFavorites = if (catalogActions != null) index.favoriteAlbums else emptyList()
     item(key = "favourite-albums-heading") {
         Text("Favourite albums", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 14.dp))
     }
-    if (favorites.isEmpty() && catalogFavorites.isEmpty()) {
+    if (favorites.isEmpty()) {
         item(key = "empty-favourite-albums") {
             Text("Star an album to pin it here.", color = DesktopMuted, fontSize = 13.sp)
         }
     }
     libraryGrid("favourite-albums", favorites, columns) { album, modifier -> LocalGroupCard(album, holder, onLibraryDialog, modifier) }
-    if (catalogActions != null) {
-        libraryGrid("catalog-favourite-albums", catalogFavorites, columns) { album, modifier ->
-            val media: DesktopMediaLibrary = koinInject()
-            DesktopCatalogGroupMenu(album, catalogActions, modifier) { onContextMenu ->
-                LocalArtworkCard(album.title, album.artists.joinToString { it.name }, album.artworkUrls.firstOrNull(),
-                    favorite = true, onFavorite = { media.setFavoriteAlbum(album, false) },
-                    modifier = Modifier.fillMaxWidth(), onContextMenu = onContextMenu) { catalogActions.open(album) }
-            }
-        }
-    }
     item(key = "my-albums-heading") {
         var creating by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -396,30 +369,59 @@ private fun LocalGroupCard(
     modifier: Modifier,
 ) {
     val player: DesktopMusicController = koinInject()
-    var menu by remember(group.route) { mutableStateOf(false) }
-    val dismiss = { menu = false }
+    val menu = LocalDesktopContextMenu.current
     val favorite = { holder.setGroupFavorite(group.route, !group.favorite) }
-    Box(modifier) {
-        LocalArtworkCard(group.title, group.subtitle, group.artwork, circle = group.route is DesktopLocalRoute.Artist,
-            favorite = group.favorite, onFavorite = favorite, modifier = Modifier.fillMaxWidth(),
-            onContextMenu = { menu = true }) { holder.openGroup(group.route) }
-        DropdownMenu(menu, dismiss) {
-            if (!menu) return@DropdownMenu
-            val groupContents = remember(group.route) { holder.groupContents(group.route) }
-            val available = groupContents.songs.isNotEmpty()
-            DesktopGroupMenuItem("Play", dismiss, available) { player.playLocalSongs(groupContents.songs, shuffle = false) }
-            DesktopGroupMenuItem("Shuffle", dismiss, available) { player.playLocalSongs(groupContents.songs, shuffle = true) }
-            DesktopGroupMenuItem(localGroupFavoriteLabel(group.route, group.favorite), dismiss, onClick = favorite)
+    val showMenu = {
+        val groupContents = holder.groupContents(group.route)
+        val available = groupContents.songs.isNotEmpty()
+        menu.show(buildList {
+            add(DesktopContextAction("Play", available) { player.playLocalSongs(groupContents.songs, shuffle = false) })
+            add(DesktopContextAction("Shuffle", available) { player.playLocalSongs(groupContents.songs, shuffle = true) })
+            add(DesktopContextAction(localGroupFavoriteLabel(group.route, group.favorite), run = favorite))
             if (group.route !is DesktopLocalRoute.Artist) {
-                DesktopGroupMenuItem("Add to Playlist…", dismiss, available) {
+                add(DesktopContextAction("Add to Queue", available) { player.appendQueue(groupContents.songs.map { it.track }) })
+                add(DesktopContextAction("Add to Playlist…", available) {
                     onLibraryDialog(DesktopLibraryDialog.AddToPlaylist(DesktopPlaylistSelection(group.title, groupContents.songs)))
-                }
+                })
             }
             groupContents.customAlbum?.let { album ->
-                DesktopGroupMenuItem("Edit album", dismiss) { onLibraryDialog(DesktopLibraryDialog.EditAlbum(album)) }
-                DesktopGroupMenuItem("Delete album", dismiss) { onLibraryDialog(DesktopLibraryDialog.DeleteAlbum(album)) }
+                add(DesktopContextAction("Edit album") { onLibraryDialog(DesktopLibraryDialog.EditAlbum(album)) })
+                add(DesktopContextAction("Delete album") { onLibraryDialog(DesktopLibraryDialog.DeleteAlbum(album)) })
             }
-        }
+        })
+    }
+    LocalArtworkCard(group.title, group.subtitle, group.artwork, circle = group.route is DesktopLocalRoute.Artist,
+        favorite = group.favorite, onFavorite = favorite, modifier = modifier, onContextMenu = showMenu) { holder.openGroup(group.route) }
+}
+
+@Composable
+internal fun DesktopPlaylistMenu(
+    playlist: PlaylistSummary,
+    holder: DesktopLocalLibraryStateHolder,
+    onLibraryDialog: (DesktopLibraryDialog) -> Unit,
+    content: @Composable (() -> Unit) -> Unit,
+) {
+    val menu = LocalDesktopContextMenu.current
+    val player: DesktopMusicController = koinInject()
+    val media: DesktopMediaLibrary = koinInject()
+    content {
+        val id = localPlaylistCoverId(playlist.id)
+        val available = playlist.songCount > 0
+        menu.show(buildList {
+            add(DesktopContextAction("Play", available) { holder.usePlaylistSongs(playlist.id) { player.playLocalSongs(it, false) } })
+            add(DesktopContextAction("Shuffle", available) { holder.usePlaylistSongs(playlist.id) { player.playLocalSongs(it, true) } })
+            add(DesktopContextAction("Add to Queue", available) {
+                holder.usePlaylistSongs(playlist.id) { songs -> player.appendQueue(songs.map { it.track }) }
+            })
+            add(DesktopContextAction("Rename", playlist.isEditable) { onLibraryDialog(DesktopLibraryDialog.RenamePlaylist(playlist)) })
+            add(DesktopContextAction("Delete", playlist.isEditable) { onLibraryDialog(DesktopLibraryDialog.DeletePlaylist(playlist)) })
+            add(DesktopContextAction("Choose cover…") {
+                chooseMediaFile("Choose playlist cover", playlistCoverFormats) { media.setPlaylistCover(id, it) }
+            })
+            if (media.playlistCoverFile(media.state.value.index.playlistCovers[id.playlistCoverKey()]) != null) {
+                add(DesktopContextAction("Use automatic cover") { media.setPlaylistCover(id, null) })
+            }
+        })
     }
 }
 
@@ -510,7 +512,7 @@ private fun EditCustomAlbumDialog(
 private fun EmptyMusicLibrary(media: DesktopMediaLibrary) {
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Bring your music with you.", fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("Add a music folder or download songs for offline listening.", color = DesktopMuted, fontSize = 15.sp)
+        Text("Add a folder to find and play music on this device.", color = DesktopMuted, fontSize = 15.sp)
         MediaButton("Add music folder", filled = true) { chooseMediaFolder(media::addFolder) }
     }
 }
@@ -522,10 +524,18 @@ private fun LocalSongRow(song: DesktopLocalSong, index: Int, now: DesktopLocalNo
     val track = song.track
     val selected = track.catalogId() == now.id
     val player: DesktopMusicController = koinInject()
-    var menu by remember(song.libraryId) { mutableStateOf(false) }
-    Box {
+    val menu = LocalDesktopContextMenu.current
+    val showMenu = {
+        menu.show(buildList {
+            add(DesktopContextAction("Play", run = onPlay))
+            add(DesktopContextAction("Add to Queue") { player.appendQueue(listOf(track)) })
+            add(DesktopContextAction(if (song.favorite) "Remove from Favourites" else "Add to Favourites", run = onFavorite))
+            add(DesktopContextAction("Add to Playlist…", run = onPlaylist))
+            onRemove?.let { add(DesktopContextAction("Remove from Playlist", run = it)) }
+        })
+    }
     Row(Modifier.fillMaxWidth().height(54.dp).drawBehind { drawLine(palette.separator, Offset(0f, size.height), Offset(size.width, size.height), .5.dp.toPx()) }.clip(RoundedCornerShape(6.dp)).background(if (selected) palette.foreground.copy(alpha = 0.06f) else Color.Transparent)
-        .desktopInteractive(scale = 1f, hoverColor = palette.foreground.copy(alpha = .03f), onContextMenu = { menu = true }, onClick = onPlay).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+         .desktopInteractive(scale = 1f, hoverColor = palette.foreground.copy(alpha = .03f), onContextMenu = showMenu, onClick = onPlay).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text((index + 1).toString(), color = palette.muted, fontSize = 12.sp, modifier = Modifier.width(25.dp))
          LocalCover(track.artworkUrl, Modifier.size(40.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -538,20 +548,12 @@ private fun LocalSongRow(song: DesktopLocalSong, index: Int, now: DesktopLocalNo
              if (song.favorite) "Remove ${track.title} from favourites" else "Favourite ${track.title}",
              song.favorite, 30, 16, onClick = onFavorite)
         PlayerGlyphButton(DesktopGlyphKind.ADD_TO_PLAYLIST, "Add to playlist", size = 30, icon = 17, onClick = onPlaylist)
-        PlayerGlyphButton(DesktopGlyphKind.MORE, "Options for ${track.title}", size = 28, icon = 16, onClick = { menu = true })
+         PlayerGlyphButton(DesktopGlyphKind.MORE, "Options for ${track.title}", size = 28, icon = 16, onClick = showMenu)
         if (onRemove != null) {
             PlayerGlyphButton(DesktopGlyphKind.MOVE_UP, "Move up", size = 28, icon = 16, enabled = onMoveUp != null, onClick = onMoveUp ?: {})
             PlayerGlyphButton(DesktopGlyphKind.MOVE_DOWN, "Move down", size = 28, icon = 16, enabled = onMoveDown != null, onClick = onMoveDown ?: {})
             PlayerGlyphButton(DesktopGlyphKind.REMOVE, "Remove from playlist", size = 28, icon = 16, onClick = onRemove)
         }
-    }
-    dev.nucleusframework.macoscompose.components.DropdownMenu(menu, { menu = false }) {
-        dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { menu = false; onPlay() }) { Text("Play") }
-         dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { menu = false; player.appendQueue(listOf(track)) }) { Text("Add to Queue") }
-         dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { menu = false; onFavorite() }) { Text(if (song.favorite) "Remove from Favourites" else "Add to Favourites") }
-        dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { menu = false; onPlaylist() }) { Text("Add to Playlist…") }
-        if (onRemove != null) dev.nucleusframework.macoscompose.components.DropdownMenuItem(onClick = { menu = false; onRemove() }) { Text("Remove from Playlist") }
-    }
     }
 }
 
@@ -585,7 +587,7 @@ internal fun LocalCover(path: String?, modifier: Modifier, circle: Boolean = fal
     val palette = desktopPalette()
     Box(modifier.clip(if (circle) CircleShape else RoundedCornerShape(12.dp)).background(palette.surface), contentAlignment = Alignment.Center) {
         DesktopGlyph(DesktopGlyphKind.MUSIC_NOTE, palette.muted.copy(alpha = 0.35f), 24.dp)
-        RemoteArtwork(path?.let(::desktopArtworkUri), Modifier.fillMaxSize())
+        DesktopArtwork(path?.let(::desktopLocalArtworkUri), Modifier.fillMaxSize())
     }
 }
 

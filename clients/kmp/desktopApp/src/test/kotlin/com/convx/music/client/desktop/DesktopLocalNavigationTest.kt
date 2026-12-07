@@ -63,13 +63,13 @@ class DesktopLocalNavigationTest {
         } finally { holder.close(); media.close() }
     }
 
-    @Test fun historyKeepsStreamsAndOlderLocalPlaysAcrossRestarts() = runBlocking {
+    @Test fun historyKeepsOldRecordsButHidesStreamsFromRemovedSources() = runBlocking {
         val writer = RecordingLibraryWriter()
         val indexFile = File(temporary.root, "index.json")
         val artwork = File(temporary.root, "art")
         val legacy = DesktopLibraryTrack("first", "first.wav", "Previously played", lastPlayedAt = 1L)
         val song = PlaybackRequestTrack("youtube_music", "shared-id", "Streamed song", listOf("Artist"))
-        val anotherProvider = song.copy(providerId = "other_provider", title = "Another stream")
+        val anotherProvider = song.copy(providerId = "spine:fixture", title = "Another stream")
         val library = DesktopMediaLibrary(indexFile, artwork, writer)
         try {
             library.updateIndex { it.copy(tracks = listOf(legacy)) }
@@ -82,8 +82,9 @@ class DesktopLocalNavigationTest {
         val holder = DesktopLocalLibraryStateHolder(reopened, playlists, writer, Dispatchers.Default)
         try {
             holder.show(DesktopDestination.HISTORY)
-            val history = withTimeout(5_000) { holder.state.first { it.title == "History" && it.songs.size == 3 } }
-            assertEquals(listOf(song, anotherProvider, legacy.request()), history.songs.map { it.track })
+            val history = withTimeout(5_000) { holder.state.first { it.title == "History" && it.songs.size == 2 } }
+            assertEquals(listOf(anotherProvider, legacy.request()), history.songs.map { it.track })
+            assertTrue(history.media.index.recentPlays.any { it.track == song })
             assertEquals(1L, history.songs.last().playedAt)
             assertEquals(listOf(legacy), history.media.index.tracks)
         } finally { holder.close(); reopened.close() }

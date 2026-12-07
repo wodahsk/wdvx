@@ -3,13 +3,11 @@ package com.convx.music.lyrics.data
 import com.convx.music.lyrics.bitchord.*
 import com.convx.music.lyrics.LyricsQuery
 import com.convx.music.lyrics.SharedLyricsSource
-import com.music.innertube.InnertubeRepository
-import com.music.innertube.models.WatchEndpoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Uses the same provider clients and lyric models as the Android app. */
-fun desktopLyricsSources(innertube: InnertubeRepository): List<SharedLyricsSource> {
+fun desktopLyricsSources(): List<SharedLyricsSource> {
     fun source(id: String, label: String, words: Boolean = true, lookup: suspend (LyricsQuery) -> List<LyricLine>?): SharedLyricsSource =
         object : SharedLyricsSource {
             override val id = id
@@ -29,11 +27,6 @@ fun desktopLyricsSources(innertube: InnertubeRepository): List<SharedLyricsSourc
         source("PaxsenixMusixmatch", "PaxSenix: Musixmatch") { PaxSenix.musixmatchLyrics(it.title, it.artist, it.durationMs) },
         source("YouLyPlus", "LyricsPlus") { LyricsPlus.lyrics(it.title, it.artist, it.durationMs, it.album) },
         source("Unison", "Unison") { Unison.lyrics(it.title, it.artist, it.durationMs, it.album) },
-        source("YouTubeSubtitle", "YouTube captions", false) { innertube.transcript(it.id).getOrNull()?.let(ProviderLyrics::parse) },
-        source("YouTubeMusic", "YouTube Music", false) {
-            val endpoint = innertube.next(WatchEndpoint(videoId = it.id)).getOrNull()?.lyricsEndpoint
-            endpoint?.let { lyricsEndpoint -> innertube.lyrics(lyricsEndpoint).getOrNull()?.let(ProviderLyrics::parse) }
-        },
         source("Kugou", "KuGou", false) { KuGou.lyrics(it.title, it.artist, it.durationMs, it.album) },
         source("LrcLib", "LRCLIB", false) { LrcLib.lyrics(it.title, it.artist, it.durationMs) },
         source("Musixmatch", "Musixmatch", false) { Musixmatch.lyrics(it.title, it.artist, it.durationMs) },

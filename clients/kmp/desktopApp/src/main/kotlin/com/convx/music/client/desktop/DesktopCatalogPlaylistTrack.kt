@@ -22,6 +22,11 @@ internal fun PlaybackRequestTrack.catalogId() = CatalogId(providerId, id)
 internal fun CatalogAlbumReference.playbackAlbum(provider: String): PlaybackAlbum? =
     title.trim().takeIf(String::isNotEmpty)?.let { PlaybackAlbum(it, id?.takeIf { key -> key.providerId == provider }?.value) }
 
+internal fun CatalogEntry.Track.playbackRequest() = PlaybackRequestTrack(
+    id.providerId, id.value, title, artists.map { it.name }, durationMillis, artworkUrls.firstOrNull(),
+    album = album?.playbackAlbum(id.providerId),
+)
+
 internal fun PlaybackTrackSnapshot.playbackRequest(durationMillis: Long?) =
     PlaybackRequestTrack(providerId, id, title, artists, durationMillis, artworkUrl, album = album)
 

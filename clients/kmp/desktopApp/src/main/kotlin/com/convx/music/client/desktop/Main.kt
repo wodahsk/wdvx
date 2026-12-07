@@ -50,14 +50,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import com.convx.music.account.SecureSessionStore
-import com.convx.music.account.presentation.musicAccountPresentationModule
-import com.convx.music.catalog.presentation.catalogPresentationModule
 import com.convx.music.library.libraryCoreModule
 import com.convx.music.library.data.libraryDataModule
 import com.convx.music.library.data.MusicLibraryDatabase
 import com.convx.music.library.data.buildMusicLibraryDatabase
 import com.convx.music.playback.AudioStreamResolver
+import com.convx.music.playback.PlaybackAudioStream
+import com.convx.music.playback.PlaybackRequestTrack
 import com.convx.music.modules.ModuleEnvironment
 import com.convx.music.modules.ModuleAudioStreamResolver
 import com.convx.music.modules.DesktopModuleStore
@@ -70,15 +69,12 @@ import com.convx.music.playback.presentation.PlaybackSettingsStateHolder
 import com.convx.music.playback.presentation.LyricsStateHolder
 import com.convx.music.lyrics.data.desktopLyricsSources
 import com.convx.music.playback.PlaybackSettingsRepository
-import com.convx.music.playback.PlaybackAlbum
 import com.convx.music.playback.PlaybackCheckpointRepository
 import com.convx.music.playback.PlaybackTrackAnalysisRepository
-import com.music.innertube.innertubeDataModule
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import org.koin.compose.KoinApplication
 import org.koin.dsl.module
 import java.io.File
@@ -106,41 +102,18 @@ private val desktopHostModule = module {
     }
     single { DesktopMediaLibrary(File(desktopLibraryDatabasePath()).parentFile.resolve("media-index.json"),
         File(desktopLibraryDatabasePath()).parentFile.resolve("media-artwork"), get()) }
-    single {
-        val innertube = get<com.music.innertube.InnertubeRepository>()
-        val catalog = get<com.convx.music.catalog.MusicCatalogRepository>()
-        DesktopDownloadManager(get(), get(), File(System.getProperty("user.home"), "Music/Convx/Downloads"), lookupAlbumOrder = { id ->
-            when (val page = catalog.album(id)) {
-                is com.convx.music.catalog.CatalogResult.Success -> page.value.tracks.mapIndexed { position, track -> track.id to position + 1 }.toMap()
-                is com.convx.music.catalog.CatalogResult.Failure -> null
-            }
-        }) { ids ->
-            innertube.queue(videoIds = ids).map { songs ->
-                songs.mapNotNull { song -> song.album?.let { song.id to PlaybackAlbum(it.name, it.id) } }.toMap()
-            }
-        }
-    }
     factory { DesktopLocalLibraryStateHolder(get(), get(), get()) }
-    single { DesktopPlaylistPreviews(get()) }
-    factory {
-        val catalog = get<com.convx.music.catalog.MusicCatalogRepository>()
-        val innertube = get<com.music.innertube.InnertubeRepository>()
-        DesktopTrackLikeStateHolder(
-            loadLiked = { catalog.library(com.convx.music.catalog.CatalogLibraryCollection.LIKED_TRACKS, it) },
-            setRemoteLiked = { id, liked -> innertube.likeVideo(id, liked).getOrThrow().status.value in 200..299 },
-        )
-    }
-    factory { DesktopDetailArtworkStateHolder(get(), get()) }
     single { DesktopPlayerAssets(File(desktopLibraryDatabasePath()).parentFile.resolve("player-assets")) }
     single { DesktopDiyStateHolder(get(), get()) }
-    single<SecureSessionStore> { DesktopSecureSessionStore() }
-    single { LyricsStateHolder(listOf(DesktopLocalLyricsSource(get())) + desktopLyricsSources(get())) }
+    single { LyricsStateHolder(listOf(DesktopLocalLyricsSource(get())) + desktopLyricsSources()) }
     single<DesktopMusicController> {
+        val library = get<DesktopMediaLibrary>()
         DesktopPlaybackController(
-            streamResolver = DesktopLocalAudioStreamResolver(get<AudioStreamResolver>(), get(), get()),
+            streamResolver = DesktopLocalAudioStreamResolver(get<AudioStreamResolver>(), library),
             playbackSettingsRepository = get<PlaybackSettingsRepository>(),
             playbackCheckpointRepository = get<PlaybackCheckpointRepository>(),
             trackAnalysisRepository = get<PlaybackTrackAnalysisRepository>(),
+            restoreQueue = library::restorePlaybackQueue,
         )
     }
 }
@@ -165,13 +138,11 @@ fun main(args: Array<String>) {
         coil3.ImageLoader.Builder(context)
             .components {
                 add(DesktopFileArtworkMapper())
-                add(com.convx.music.designsystem.ArtworkSizeInterceptor())
                 add(com.convx.music.utils.NetworkArtworkFetcher.Factory { networkEnvironment.repository })
                 add(coil3.svg.SvgDecoder.Factory())
             }
             .build()
     }
-    com.convx.music.canvas.AppleMusicCatalog.cacheDir = File(desktopLibraryDatabasePath()).parentFile.resolve("artwork-catalog")
 
     val libraryDatabase = buildMusicLibraryDatabase(
         Room.databaseBuilder<MusicLibraryDatabase>(desktopLibraryDatabasePath()),
@@ -206,14 +177,18 @@ fun main(args: Array<String>) {
                     libraryDataModule(libraryDatabase),
                     playbackDataModule(playbackSettingsDatabase),
                     playbackPresentationModule(),
-                    innertubeDataModule(DesktopWebPoTokenProvider()) {
-                        networkEnvironment.resolver(ModuleAudioStreamResolver(moduleEnvironment.repository, it))
+                    module {
+                        single { moduleEnvironment.repository }
+                        single<com.convx.storage.domain.NetworkLibraryRepository> { networkEnvironment.repository }
+                        single<AudioStreamResolver> {
+                            val unavailable = object : AudioStreamResolver {
+                                override suspend fun resolve(track: PlaybackRequestTrack): Result<PlaybackAudioStream> =
+                                    Result.failure(java.io.FileNotFoundException("This file is unavailable on this device."))
+                            }
+                            networkEnvironment.resolver(ModuleAudioStreamResolver(moduleEnvironment.repository, unavailable))
+                        }
                     },
-                    module { single { moduleEnvironment.repository } },
-                    module { single<com.convx.storage.domain.NetworkLibraryRepository> { networkEnvironment.repository } },
                     libraryCoreModule,
-                    musicAccountPresentationModule,
-                    catalogPresentationModule,
                     desktopHostModule,
                 )
             }) {
@@ -221,12 +196,10 @@ fun main(args: Array<String>) {
                 val musicController: DesktopMusicController = org.koin.compose.koinInject()
                 val lastFm: DesktopLastFm = org.koin.compose.koinInject()
                 val playbackSettings: PlaybackSettingsStateHolder = org.koin.compose.koinInject()
-                val settingsRepository: PlaybackSettingsRepository = org.koin.compose.koinInject()
-                val downloads: DesktopDownloadManager = org.koin.compose.koinInject()
-                LaunchedEffect(downloads, settingsRepository) {
-                    settingsRepository.observeSettings().map { it.localMode }.distinctUntilChanged().collectLatest { localMode ->
-                        downloads.restoreAlbumMetadata(online = !localMode)
-                    }
+                LaunchedEffect(mediaLibrary) {
+                    try { mediaLibrary.readMissingAlbumTags() }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { mediaLibrary.report("Couldn't read missing album tags.") }
                 }
                 LaunchedEffect(musicController, lastFm, playbackSettings) {
                     combine(playbackSettings.state, lastFm.state) { settings, direct ->
@@ -266,7 +239,6 @@ fun main(args: Array<String>) {
                         moduleEnvironment.close()
                         libraryDatabase.close()
                         playbackSettingsDatabase.close()
-                        JavaFxRuntime.close()
                     }
                 }
             }

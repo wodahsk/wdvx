@@ -3,6 +3,9 @@ package com.convx.music.client.desktop
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -19,6 +22,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.MouseButton
@@ -50,6 +55,35 @@ class DesktopPlayerInputTest {
         compose.runOnIdle { assertEquals(1, playCount) }
         compose.onNodeWithTag("track").performTouchInput { longClick() }
         compose.runOnIdle { assertEquals(2, menuCount); assertEquals(1, playCount) }
+    }
+
+    @Test
+    fun aSecondRightClickReplacesTheFirstContextMenu() {
+        var clicked = 0
+        compose.setContent {
+            DesktopNucleusTheme(glass = false, reducedMotion = true) {
+                Box(Modifier.size(600.dp, 220.dp)) {
+                    DesktopContextMenuHost {
+                        val menu = LocalDesktopContextMenu.current
+                        Row {
+                            Box(Modifier.size(60.dp).testTag("first").desktopInteractive(
+                                onContextMenu = { menu.show(listOf(DesktopContextAction("First action") { clicked = 1 })) },
+                            ) {})
+                            Spacer(Modifier.width(420.dp))
+                            Box(Modifier.size(60.dp).testTag("second").desktopInteractive(
+                                onContextMenu = { menu.show(listOf(DesktopContextAction("Second action") { clicked = 2 })) },
+                            ) {})
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("first").performMouseInput { click(button = MouseButton.Secondary) }
+        compose.onNodeWithText("First action").assertExists()
+        compose.onNodeWithTag("second").performMouseInput { click(button = MouseButton.Secondary) }
+        compose.onNodeWithText("First action").assertDoesNotExist()
+        compose.onNodeWithText("Second action").performClick()
+        compose.runOnIdle { assertEquals(2, clicked) }
     }
 
     @Test

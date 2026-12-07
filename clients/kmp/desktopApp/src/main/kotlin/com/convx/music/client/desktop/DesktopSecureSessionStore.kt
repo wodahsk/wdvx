@@ -20,12 +20,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-private const val DEFAULT_SESSION_ACCOUNT_KEY = "youtube-music-session"
-
 /** Uses Windows DPAPI, macOS Keychain, or Linux Secret Service. No plaintext file fallback is allowed. */
 internal class DesktopSecureSessionStore(
-    private val accountKey: String = DEFAULT_SESSION_ACCOUNT_KEY,
-    private val label: String = "$DESKTOP_APP_NAME YouTube Music session",
+    private val accountKey: String,
+    private val label: String = "$DESKTOP_APP_NAME secure storage",
 ) : SecureSessionStore {
     override suspend fun read(): String? = withContext(Dispatchers.IO) {
         when (currentDesktopOs()) {
@@ -108,12 +106,8 @@ private object WindowsDpapi {
     }
 
     private fun sessionFile(accountKey: String): Path {
-        val fileName = if (accountKey == DEFAULT_SESSION_ACCOUNT_KEY) {
-            "secure-session.dpapi"
-        } else {
-            val digest = MessageDigest.getInstance("SHA-256").digest(accountKey.encodeToByteArray())
-            "secure-session-${Base64.getUrlEncoder().withoutPadding().encodeToString(digest)}.dpapi"
-        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(accountKey.encodeToByteArray())
+        val fileName = "secure-session-${Base64.getUrlEncoder().withoutPadding().encodeToString(digest)}.dpapi"
         return Path.of(System.getProperty("user.home"), ".convx", fileName)
     }
 
@@ -136,6 +130,7 @@ private object WindowsDpapi {
         return output
     }
 
+    // Preserve the DPAPI context so existing Last.fm and network credentials still decrypt.
     private const val ENTROPY = "com.convx.music.youtube-session"
     private const val PROCESS_TIMEOUT_SECONDS = 20L
     private val PROTECT_SCRIPT = """

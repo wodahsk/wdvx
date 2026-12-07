@@ -32,6 +32,7 @@ kotlin {
             }
         }
         getByName("androidMain").dependsOn(jvmMain)
+        getByName("androidMain").dependencies { implementation(project(":innertube")) }
         getByName("desktopMain").dependsOn(jvmMain)
         getByName("iosArm64Main").dependsOn(iosMain)
         getByName("iosSimulatorArm64Main").dependsOn(iosMain)
@@ -39,7 +40,6 @@ kotlin {
         commonMain.dependencies {
             api(project(":lyrics-core"))
             api(libs.kotlinx.coroutines.core)
-            implementation(project(":innertube"))
             implementation(libs.ktor.client.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.atomicfu)

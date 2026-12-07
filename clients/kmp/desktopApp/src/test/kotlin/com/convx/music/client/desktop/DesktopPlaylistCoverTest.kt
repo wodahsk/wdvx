@@ -55,15 +55,13 @@ class DesktopPlaylistCoverTest {
     }
 
     @Test
-    fun skipsIdenticalEmbeddedArtAndRenditionsBeforeTakingTheFirstFourDifferentCovers() {
+    fun skipsStreamArtworkAndIdenticalLocalImagesBeforeTakingFourCovers() {
         val first = temporary.newFile("embedded-1.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val duplicate = temporary.newFile("embedded-2.png").apply { writeBytes(first.readBytes()) }
-        val remote = "https://lh3.googleusercontent.com/cover=w60-h60-rj"
-        val resized = "https://lh3.googleusercontent.com/cover=w600-h600-l90-rj"
-        val third = "https://example.org/third.png"
-        val fourth = "https://example.org/fourth.png"
-        val fifth = "https://example.org/fifth.png"
-        val covers = sequenceOf(first.toURI().toString(), duplicate.toURI().toString(), remote, resized, third, fourth, fifth)
-        assertEquals(listOf(first.toURI().toString(), remote, third, fourth), covers.playlistCoverTiles())
+        val other = (4..7).map { value ->
+            temporary.newFile("art-$value.png").apply { writeBytes(byteArrayOf(value.toByte())) }.toURI().toString()
+        }
+        val covers = sequenceOf(first.toURI().toString(), duplicate.toURI().toString(), "https://example.org/old.png") + other.asSequence()
+        assertEquals(listOf(first.toURI().toString()) + other.take(3), covers.mapNotNull(::desktopLocalArtworkUri).playlistCoverTiles())
     }
 }

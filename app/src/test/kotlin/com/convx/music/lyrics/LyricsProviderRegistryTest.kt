@@ -1,19 +1,11 @@
 package com.convx.music.lyrics
 
-import kotlin.test.assertEquals
-import kotlin.test.assertSame
-import kotlin.test.assertTrue
-import kotlin.test.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class LyricsProviderRegistryTest {
-    @org.junit.Test
-    fun upgradingAnOrderPreservesPriorityAndAddsEveryProviderOnce() {
-        val order = LyricsProviderRegistry.completeProviderOrder("Kugou,Kugou,missing,YouTubeMusic")
-        assertEquals(listOf("Kugou", "YouTubeMusic"), order.take(2))
-        assertEquals(order.size, order.distinct().size)
-        assertEquals(LyricsProviderRegistry.providerIds.toSet(), order.toSet())
-        assertTrue(order.containsAll(listOf("LrcRed", "BiniLyrics", "BetterLyricsPortato", "Genius", "PaxsenixSpotify", "PaxsenixMusixmatch")))
-    }
     @Test
     fun upgradingAnOrderPreservesPriorityAndAddsEveryProviderOnce() {
         val order = LyricsProviderRegistry.completeProviderOrder("Kugou,Kugou,missing,YouTubeMusic")

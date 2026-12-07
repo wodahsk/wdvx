@@ -5,7 +5,7 @@
   <p><a href="https://github.com/wodahsk/wdvx/releases/latest">Download wdvx</a> · <a href="clients/kmp/desktopApp/README.md">Desktop guide</a> · <a href="LICENSE">GPL-3.0</a> · <a href="NOTICE">Credits and notices</a></p>
 </div>
 
-wdvx keeps the Convx desktop interface and includes a local library, music search, and playback without an account. Go to **Library → Albums → New album** to create albums from folders added in **Local Music**. **Library → Artists** shows the artists in your local library.
+wdvx is a local music player with library search, playlists, and a playback queue. Go to **Albums → New album** to build albums from folders added in **Local Music**. Right-click an album or playlist to add all its songs to the queue.
 
 ## Original Convx (Android)
 

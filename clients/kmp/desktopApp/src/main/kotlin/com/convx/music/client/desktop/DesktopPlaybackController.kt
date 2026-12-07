@@ -1,12 +1,11 @@
 package com.convx.music.client.desktop
 
-import androidx.compose.ui.graphics.Color
-import com.convx.music.catalog.CatalogEntry
 import com.convx.music.playback.AudioStreamResolver
 import com.convx.music.playback.PlaybackController
 import com.convx.music.playback.PlaybackAudioOutput
 import com.convx.music.playback.PlaybackQueueEntry
 import com.convx.music.playback.PlaybackQueueNavigator
+import com.convx.music.playback.PlaybackQueueOrigin
 import com.convx.music.playback.PlaybackQueueSnapshot
 import com.convx.music.playback.PlaybackPhase
 import com.convx.music.playback.PlaybackRepeatMode
@@ -21,6 +20,7 @@ import com.convx.music.playback.PlaybackSnapshot
 import com.convx.music.playback.PlaybackTrackAnalysisCache
 import com.convx.music.playback.PlaybackTrackAnalysisRepository
 import com.convx.music.playback.PlaybackTrackSnapshot
+import com.convx.music.playback.PlaybackTransitionMode
 import com.convx.music.playback.analysisIdentity
 import com.convx.music.playback.moveQueueIndices
 import com.convx.music.playback.planPlaybackTransitionWindow
@@ -41,75 +41,9 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.nio.file.Path
 
-internal data class DesktopTrack(
-    val catalogTrack: CatalogEntry.Track,
-    val request: PlaybackRequestTrack,
-    val album: String,
-    val durationMs: Long,
-    val isInLibrary: Boolean,
-    val artStart: Color,
-    val artEnd: Color,
-    val artworkUrl: String?,
-) {
-    val snapshot = PlaybackTrackSnapshot(
-        id = request.id,
-        title = request.title,
-        artists = request.artists,
-        providerId = request.providerId,
-        artworkUrl = request.artworkUrl,
-        album = request.album,
-    )
-}
-
-internal fun CatalogEntry.Track.toDesktopTrack(index: Int): DesktopTrack {
-    val palette = listOf(
-        Color(0xFF745B9C) to Color(0xFFE49E9B),
-        Color(0xFF245E77) to Color(0xFF8BC0B7),
-        Color(0xFF885E66) to Color(0xFFF0B889),
-        Color(0xFF466C57) to Color(0xFFCFD98B),
-        Color(0xFF394574) to Color(0xFFAC8DD0),
-    )
-    val colors = palette[index.mod(palette.size)]
-    val duration = durationMillis
-    return DesktopTrack(
-        catalogTrack = this,
-        request = playbackRequest(),
-        album = album?.title.orEmpty(),
-        durationMs = duration ?: 0L,
-        isInLibrary = isInLibrary ?: false,
-        artStart = colors.first,
-        artEnd = colors.second,
-        artworkUrl = artworkUrls.firstOrNull(),
-    )
-}
-
-internal fun CatalogEntry.Track.playbackRequest() = PlaybackRequestTrack(
-    providerId = id.providerId,
-    id = id.value,
-    title = title,
-    artists = artists.map { it.name },
-    durationMs = durationMillis,
-    artworkUrl = artworkUrls.firstOrNull(),
-    album = album?.playbackAlbum(id.providerId),
-)
-
 internal interface DesktopMusicController : PlaybackController {
     fun setVolume(volume: Float)
-    fun selectTrack(trackId: String)
-    fun setCatalogTracks(tracks: List<DesktopTrack>)
     fun close()
-}
-
-internal fun DesktopMusicController.playCatalogSelection(tracks: List<CatalogEntry.Track>, shuffle: Boolean) {
-    if (tracks.isEmpty()) return
-    val current = playbackSnapshot.value.track
-    if (!shuffle && current != null && tracks.any { it.id.value == current.id && it.id.providerId == current.providerId }) {
-        togglePlayPause()
-        return
-    }
-    val requests = tracks.map { it.playbackRequest() }
-    setShuffleEnabled(shuffle)
-    playQueue(requests, if (shuffle) requests.indices.random() else 0)
 }
 
 internal class DesktopPlaybackController(
@@ -117,8 +51,8 @@ internal class DesktopPlaybackController(
     private val playbackSettingsRepository: PlaybackSettingsRepository,
     private val playbackCheckpointRepository: PlaybackCheckpointRepository,
     private val trackAnalysisRepository: PlaybackTrackAnalysisRepository,
-    private val audioProxy: DesktopAudioHttpProxy = DesktopAudioHttpProxy(),
     private val audioTranscoder: DesktopAudioTranscoder = DesktopAudioTranscoder(),
+    private val restoreQueue: suspend (List<PlaybackRequestTrack>) -> List<PlaybackRequestTrack?> = { it },
 ) : DesktopMusicController {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -141,7 +75,6 @@ internal class DesktopPlaybackController(
         releaseOwnedFile = audioTranscoder::delete,
     )
 
-    private var catalogTracks: List<DesktopTrack> = emptyList()
     private var queue: List<PlaybackRequestTrack> = emptyList()
     private val queueNavigator = PlaybackQueueNavigator()
     private var currentIndex = -1
@@ -185,10 +118,12 @@ internal class DesktopPlaybackController(
             } catch (_: Exception) {
                 return@launch
             }
+            val restored = restoreQueue(checkpoint.queue)
             synchronized(lock) {
                 if (hasUserPlaybackChanges) return@synchronized
-                queue = checkpoint.queue
-                currentIndex = checkpoint.currentIndex
+                queue = restored.filterNotNull()
+                currentIndex = if (restored.getOrNull(checkpoint.currentIndex) == null) -1
+                    else restored.take(checkpoint.currentIndex).count { it != null }
                 currentRequest = queue.getOrNull(currentIndex)
                 repeatMode = checkpoint.repeatMode
                 shuffleEnabled = checkpoint.shuffleEnabled
@@ -196,15 +131,10 @@ internal class DesktopPlaybackController(
                 positionMs = checkpoint.positionMs
                 restoredPositionPendingMs = checkpoint.positionMs.takeIf { currentRequest != null && it > 0L }
                 queueNavigator.replaceQueue(queue.size, currentIndex, shuffleEnabled)
+                prioritizeManualLocked()
                 publishQueueLocked()
                 publishLocked()
             }
-        }
-    }
-
-    override fun setCatalogTracks(tracks: List<DesktopTrack>) {
-        synchronized(lock) {
-            catalogTracks = tracks.toList()
         }
     }
 
@@ -216,23 +146,48 @@ internal class DesktopPlaybackController(
             queue = tracks.toList()
             currentIndex = currentTrack?.let { current -> queue.indexOfFirst { it.sameTrack(current) } } ?: -1
             queueNavigator.replaceQueue(queue.size, currentIndex, shuffleEnabled)
+            prioritizeManualLocked()
             publishQueueLocked()
             publishLocked()
         }
     }
 
     override fun appendQueue(tracks: List<PlaybackRequestTrack>) {
+        if (tracks.isEmpty()) return
         synchronized(lock) {
-            val existing = queue.mapTo(mutableSetOf()) { it.providerId to it.id }
-            val additions = tracks.filter { (it.providerId to it.id) !in existing }
-            if (additions.isEmpty()) return
             hasUserPlaybackChanges = true
             val previousCount = queue.size
+            val additions = tracks.map { it.copy(queueOrigin = PlaybackQueueOrigin.MANUAL) }
             queue = queue + additions
             queueNavigator.append(previousCount, additions.size, shuffleEnabled)
+            prioritizeManualLocked()
             publishQueueLocked()
             publishLocked()
         }
+        clearCrossfadePreload()
+    }
+
+    private fun prioritizeManualLocked() {
+        val priority = queue.indices.filter { it != currentIndex && queue[it].queueOrigin == PlaybackQueueOrigin.MANUAL }
+        if (priority.isEmpty()) return
+        val remaining = queue.indices - priority.toSet()
+        val next = remaining.indexOf(currentIndex) + 1
+        val order = remaining.take(next) + priority + remaining.drop(next)
+        queue = order.map(queue::get)
+        currentIndex = next - 1
+        queueNavigator.reorder(order, currentIndex, shuffleEnabled, priority.size)
+    }
+
+    private fun selectCurrentLocked(track: PlaybackRequestTrack, index: Int) {
+        val previousIndex = currentIndex
+        currentIndex = index
+        currentRequest = track.copy(queueOrigin = if (track.queueOrigin == PlaybackQueueOrigin.MANUAL)
+            PlaybackQueueOrigin.USER else track.queueOrigin)
+        if (queue.getOrNull(index)?.queueOrigin == PlaybackQueueOrigin.MANUAL) {
+            queue = queue.toMutableList().apply { set(index, requireNotNull(currentRequest)) }
+        }
+        queueNavigator.trackSelected(index, previousIndex, queue.size, shuffleEnabled)
+        prioritizeManualLocked()
     }
 
     override fun togglePlayPause() {
@@ -242,7 +197,7 @@ internal class DesktopPlaybackController(
     override fun setVolume(volume: Float) { audio.setVolume(volume) }
 
     override fun play() {
-        val track = synchronized(lock) { currentRequest } ?: return
+        val track = synchronized(lock) { currentRequest } ?: return requestSkip(forward = true)
         val snapshot = playbackSnapshot.value
         if (snapshot.phase == PlaybackPhase.IDLE || snapshot.phase == PlaybackPhase.ENDED || snapshot.errorMessage != null) {
             val index = synchronized(lock) {
@@ -286,16 +241,16 @@ internal class DesktopPlaybackController(
     }
 
     override fun requestSkip(forward: Boolean) {
-        val targetIndex = synchronized(lock) {
-            queueNavigator.nextIndex(
+        synchronized(lock) {
+            val targetIndex = queueNavigator.nextIndex(
                 currentIndex = currentIndex,
                 itemCount = queue.size,
                 forward = forward,
                 repeatMode = repeatMode,
                 shuffleEnabled = shuffleEnabled,
             ) ?: return
+            playQueueItem(targetIndex)
         }
-        playQueueItem(targetIndex)
     }
 
     override fun setRepeatMode(mode: PlaybackRepeatMode) {
@@ -313,18 +268,10 @@ internal class DesktopPlaybackController(
             hasUserPlaybackChanges = true
             shuffleEnabled = enabled
             queueNavigator.setShuffleEnabled(enabled, queue.size, currentIndex)
+            prioritizeManualLocked()
             publishLocked()
         }
         clearCrossfadePreload()
-    }
-
-    override fun selectTrack(trackId: String) {
-        val context = synchronized(lock) {
-            val startIndex = catalogTracks.indexOfFirst { it.request.id == trackId }
-            if (startIndex < 0) return
-            catalogTracks.map { it.request } to startIndex
-        }
-        playQueue(context.first, context.second)
     }
 
     override fun playTrack(track: PlaybackRequestTrack) {
@@ -335,35 +282,35 @@ internal class DesktopPlaybackController(
     }
 
     override fun playQueueItem(index: Int) {
-        val track = synchronized(lock) { queue.getOrNull(index) } ?: return
-        markUserPlaybackChange()
-        synchronized(lock) { restoredPositionPendingMs = null }
-        startTrack(track, index)
+        synchronized(lock) {
+            val track = queue.getOrNull(index) ?: return
+            hasUserPlaybackChanges = true
+            restoredPositionPendingMs = null
+            startTrack(track, index)
+        }
     }
 
     override fun playQueue(tracks: List<PlaybackRequestTrack>, startIndex: Int) {
-        markUserPlaybackChange()
-        updateQueue(tracks)
+        if (startIndex !in tracks.indices) return
         synchronized(lock) {
+            queue = tracks + queue.filter { it.queueOrigin == PlaybackQueueOrigin.MANUAL }
             queueNavigator.replaceQueue(queue.size, startIndex, shuffleEnabled)
+            playQueueItem(startIndex)
         }
-        playQueueItem(startIndex)
     }
 
     private fun startTrack(track: PlaybackRequestTrack, requestedIndex: Int) {
         audio.pause()
         audio.seekTo(0L)
         val requestGeneration = synchronized(lock) {
-            val previousIndex = currentIndex
             resolutionJob?.cancel()
             startupTimeoutJob?.cancel()
             stallTimeoutJob?.cancel()
             cancelCrossfadePreloadLocked()
             generation += 1L
-            currentRequest = track
-            currentIndex = requestedIndex.takeIf { queue.getOrNull(it)?.sameTrack(track) == true }
+            val index = requestedIndex.takeIf { queue.getOrNull(it)?.sameTrack(track) == true }
                 ?: queue.indexOfFirst { it.sameTrack(track) }
-            queueNavigator.trackSelected(currentIndex, previousIndex, queue.size, shuffleEnabled)
+            selectCurrentLocked(track, index)
             positionMs = restoredPositionPendingMs ?: 0L
             lastPublishedProgressMs = 0L
             durationMs = track.durationMs
@@ -432,9 +379,7 @@ internal class DesktopPlaybackController(
         for (attempt in 1..MAX_AUDIO_SOURCE_ATTEMPTS) {
             try {
                 val stream = streamResolver.resolve(track).getOrElse { throw it }
-                val sourceUrl = if (stream.url.startsWith("file:")) java.io.File(java.net.URI(stream.url)).path
-                    else if (track.providerId == com.convx.storage.presentation.NETWORK_MUSIC_PROVIDER) stream.url
-                    else audioProxy.createMediaSource(stream.url, stream.mimeType)
+                val sourceUrl = if (stream.url.startsWith("file:")) java.io.File(java.net.URI(stream.url)).path else stream.url
                 return audioTranscoder.transcode(sourceUrl, expectedDurationMs = track.durationMs)
             } catch (error: CancellationException) {
                 throw error
@@ -460,6 +405,7 @@ internal class DesktopPlaybackController(
             queue = order.map(queue::get)
             currentIndex = order.indexOf(oldCurrentIndex).takeIf { oldCurrentIndex >= 0 } ?: -1
             queueNavigator.move(fromIndex, toIndex, queue.size, shuffleEnabled)
+            prioritizeManualLocked()
             publishQueueLocked()
             publishLocked()
         }
@@ -531,7 +477,6 @@ internal class DesktopPlaybackController(
         crossfadePreloadJob?.cancel()
         sleepTimer.release()
         audio.close(onClosed = audioTranscoder::close)
-        audioProxy.close()
         try {
             kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 kotlinx.coroutines.withTimeout(5_000L) {
@@ -630,7 +575,8 @@ internal class DesktopPlaybackController(
     }
 
     private fun crossfadeTargetLocked(positionMs: Long): CrossfadeTarget? {
-        if (repeatMode == PlaybackRepeatMode.ONE || sleepTimer.state.value.pauseWhenTrackEnds) return null
+        if (playbackSettings.transitionMode == PlaybackTransitionMode.OFF ||
+            repeatMode == PlaybackRepeatMode.ONE || sleepTimer.state.value.pauseWhenTrackEnds) return null
         val outgoing = currentRequest ?: return null
         val outgoingDurationMs = durationMs?.takeIf { it > 0L } ?: return null
         val incomingIndex = queueNavigator.nextIndex(
@@ -734,7 +680,7 @@ internal class DesktopPlaybackController(
     private fun scheduleTrackAnalysis(track: PlaybackRequestTrack, audioFile: Path) {
         val identity = track.analysisIdentity
         val shouldStart = synchronized(lock) {
-            !closed && analysesInFlight.add(identity)
+            !closed && playbackSettings.transitionMode != PlaybackTransitionMode.OFF && analysesInFlight.add(identity)
         }
         if (!shouldStart) return
 
@@ -764,10 +710,7 @@ internal class DesktopPlaybackController(
             if (!isPlaying || !isCrossfadeTargetCurrentLocked(target, requireCurrentPlan = true)) {
                 return@synchronized false
             }
-            val previousIndex = currentIndex
-            currentRequest = target.incoming
-            currentIndex = target.incomingIndex
-            queueNavigator.trackSelected(currentIndex, previousIndex, queue.size, shuffleEnabled)
+            selectCurrentLocked(target.incoming, target.incomingIndex)
             crossfadePreloadJob = null
             crossfadePreloadKey = null
             generation += 1L
@@ -789,7 +732,8 @@ internal class DesktopPlaybackController(
         generation == target.generation &&
             (!requireCurrentPlan || crossfadePreloadKey == target.key) &&
             currentRequest?.sameTrack(target.outgoing) == true &&
-            queue.getOrNull(target.incomingIndex)?.sameTrack(target.incoming) == true
+            queue.getOrNull(target.incomingIndex)?.sameTrack(target.incoming) == true &&
+            queueNavigator.nextIndex(currentIndex, queue.size, true, repeatMode, shuffleEnabled) == target.incomingIndex
 
     private fun cancelCrossfadePreloadLocked() {
         crossfadePreloadJob?.cancel()
@@ -900,7 +844,8 @@ internal class DesktopPlaybackController(
     private fun publishLocked() {
         val track = currentRequest
         _playbackSnapshot.value = if (track == null) {
-            PlaybackSnapshot.EMPTY.copy(repeatMode = repeatMode, shuffleEnabled = shuffleEnabled, audioOutput = audioOutput)
+            PlaybackSnapshot.EMPTY.copy(mediaItemCount = queue.size, canSkipNext = queue.isNotEmpty(),
+                repeatMode = repeatMode, shuffleEnabled = shuffleEnabled, audioOutput = audioOutput)
         } else {
             PlaybackSnapshot(
                 track = PlaybackTrackSnapshot(

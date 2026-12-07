@@ -51,21 +51,27 @@ class PlaybackQueueNavigator(
     }
 
     fun move(fromIndex: Int, toIndex: Int, itemCount: Int, shuffleEnabled: Boolean) {
-        if (!shuffleEnabled) {
-            replaceQueue(itemCount, currentIndex = -1, shuffleEnabled = false)
-            return
-        }
-        if (!this.shuffleEnabled || order.size != itemCount) {
-            replaceQueue(itemCount, currentIndex = -1, shuffleEnabled = true)
-            return
-        }
+        reorder(moveQueueIndices((0 until itemCount).toList(), fromIndex, toIndex), -1, shuffleEnabled)
+    }
 
-        val newPositionToOldIndex = moveQueueIndices((0 until itemCount).toList(), fromIndex, toIndex)
-        val oldIndexToNewPosition = IntArray(itemCount)
-        newPositionToOldIndex.forEachIndexed { newPosition, oldIndex ->
-            oldIndexToNewPosition[oldIndex] = newPosition
+    /** Remaps a stable shuffle cycle and puts the consecutive priority items after the playhead. */
+    fun reorder(newPositionToOldIndex: List<Int>, currentIndex: Int, shuffleEnabled: Boolean, priorityCount: Int = 0) {
+        val itemCount = newPositionToOldIndex.size
+        if (!shuffleEnabled || !this.shuffleEnabled || order.size != itemCount) {
+            replaceQueue(itemCount, currentIndex, shuffleEnabled)
+        } else {
+            val oldIndexToNewPosition = IntArray(itemCount)
+            newPositionToOldIndex.forEachIndexed { newPosition, oldIndex ->
+                oldIndexToNewPosition[oldIndex] = newPosition
+            }
+            order = order.map(oldIndexToNewPosition::get).toIntArray()
         }
-        order = order.map(oldIndexToNewPosition::get).toIntArray()
+        if (!shuffleEnabled || priorityCount == 0) return
+
+        val priority = (currentIndex + 1) until (currentIndex + 1 + priorityCount)
+        val remaining = order.filterNot { it in priority }
+        val next = remaining.indexOf(currentIndex) + 1
+        order = (remaining.take(next) + priority + remaining.drop(next)).toIntArray()
     }
 
     fun truncate(newItemCount: Int, shuffleEnabled: Boolean) {

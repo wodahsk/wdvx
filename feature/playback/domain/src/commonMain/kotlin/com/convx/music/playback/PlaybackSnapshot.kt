@@ -20,6 +20,7 @@ data class PlaybackTrackSnapshot(
 enum class PlaybackQueueOrigin {
     USER,
     AUTO_MIX,
+    MANUAL,
 }
 
 /** Track metadata required to start playback on a platform-specific audio engine. */

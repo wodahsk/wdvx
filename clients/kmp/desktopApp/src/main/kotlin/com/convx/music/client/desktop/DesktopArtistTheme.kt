@@ -12,11 +12,10 @@ import com.convx.music.playback.presentation.PlaybackSettingsStateHolder
 import org.koin.compose.koinInject
 
 @Composable
-internal fun DesktopArtistTheme(artist: Boolean, artwork: DesktopDetailArtwork, content: @Composable () -> Unit) {
-    if (!artist) { content(); return }
+internal fun DesktopArtworkTheme(backgroundRgb: Int?, content: @Composable () -> Unit) {
     val settings: PlaybackSettingsStateHolder = koinInject()
     val preferences by settings.state.collectAsState()
-    val rgb = ArtworkColors.pageBackground(artwork.backgroundRgb ?: 0x1C1C1E)
+    val rgb = ArtworkColors.pageBackground(backgroundRgb ?: 0x1C1C1E)
     val tint by animateColorAsState(Color(rgb or 0xFF000000.toInt()), tween(if (preferences.reducedMotion) 0 else 260), label = "Artist artwork color")
     val colors = IosTheme.colors.copy(isDark = true, systemBackground = tint,
         secondarySystemBackground = Color.White.copy(alpha = .06f).compositeOver(tint),
