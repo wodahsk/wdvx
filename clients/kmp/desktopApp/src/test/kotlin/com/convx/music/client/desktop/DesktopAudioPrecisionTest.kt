@@ -1,16 +1,62 @@
 package com.convx.music.client.desktop
 
 import com.convx.music.playback.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import javax.sound.sampled.*
 import kotlin.test.*
 
 class DesktopAudioPrecisionTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun fillsTheOutputBeforeStartingOrResumingAfterASeek() = runBlocking {
+        val format = PcmFormat(48_000, 2, 16)
+        val source = temporary.newFile("preroll.wav")
+        val frames = format.sampleRate * 2
+        AudioInputStream(ByteArrayInputStream(ByteArray(frames * format.frameSize)), format.javaFormat(), frames.toLong())
+            .use { AudioSystem.write(it, AudioFileFormat.Type.WAVE, source) }
+        val starts = Channel<Int>(Channel.UNLIMITED)
+        val closed = CompletableDeferred<Unit>()
+        val capacity = format.sampleRate / 10
+        val player = DesktopStreamPlayer(
+            onReady = { _, _ -> }, onProgress = { _, _, _ -> }, onStalled = {}, onPlaying = {}, onEnded = {},
+            onError = { _, message -> starts.close(IOException(message)) },
+            openOutput = { inputFormat, _ -> object : DesktopPcmOutput {
+                override val format = inputFormat
+                override val description = PlaybackAudioOutput(format, format, PlaybackAudioOutputMode.SYSTEM_MIXER,
+                    "Test device", processingApplied = false)
+                override var queuedFrames = 0
+                    private set
+                override val playedFrames = 0L
+                override fun write(bytes: ByteArray, offset: Int, length: Int): Int {
+                    val added = minOf(capacity - queuedFrames, length / format.frameSize)
+                    queuedFrames += added
+                    return added * format.frameSize
+                }
+                override fun start() { starts.trySend(queuedFrames) }
+                override fun pause() = Unit
+                override fun flush() { queuedFrames = 0 }
+                override fun close() = Unit
+            } },
+        )
+        try {
+            player.play("fixture", source.toURI().toString()) { true }
+            assertEquals(capacity, withTimeout(5_000) { starts.receive() })
+            player.seekTo(500)
+            assertEquals(capacity, withTimeout(5_000) { starts.receive() })
+        } finally {
+            player.close { closed.complete(Unit) }
+            withTimeout(5_000) { closed.await() }
+            starts.cancel()
+        }
+    }
 
     @Test fun decodingRetainsHighResolutionPcmAndQuietSamples() = runBlocking {
         val formats = listOf(PcmFormat(96_000, 2, 24), PcmFormat(192_000, 2, 32), PcmFormat(48_000, 2, 32, PcmEncoding.FLOAT))

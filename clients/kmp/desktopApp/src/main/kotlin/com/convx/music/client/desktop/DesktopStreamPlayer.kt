@@ -65,8 +65,9 @@ internal class DesktopStreamPlayer(
                 closeOutput()
                 deck.rate = 1.0
                 deck.seek(position)
+                reachedEnd = false
                 configureOutput(deck)
-                if (playing) output?.start()
+                if (playing) startOutput(deck)
             }
         }
         publishOutput()
@@ -84,7 +85,7 @@ internal class DesktopStreamPlayer(
             playing = shouldStartPlayback()
             reachedEnd = false
             onReady(trackId, deck.durationMs)
-            if (playing) { output!!.start(); onPlaying(trackId) }
+            if (playing) { startOutput(deck); onPlaying(trackId) }
         }
     }
 
@@ -122,7 +123,7 @@ internal class DesktopStreamPlayer(
 
     fun clearPrepared() = enqueue { prepared?.close(); prepared = null }
     fun play() = enqueue {
-        active?.let { playing = true; output?.start(); onPlaying(it.trackId) }
+        active?.let { playing = true; startOutput(it); onPlaying(it.trackId) }
     }
     fun pause() = enqueue { playing = false; output?.pause(); publishProgress(force = true) }
     fun seekTo(positionMs: Long) = enqueue { seek(positionMs, resume = playing) }
@@ -177,22 +178,49 @@ internal class DesktopStreamPlayer(
         publishOutput()
     }
 
+    private fun startOutput(deck: DesktopPcmFile) {
+        val sink = output ?: return
+        // Prime the device before its playback clock starts consuming audio.
+        fillOutput(deck, sink)
+        sink.start()
+        lastWriteAt = System.nanoTime()
+        stallReported = false
+    }
+
+    private fun fillOutput(deck: DesktopPcmFile, sink: DesktopPcmOutput) {
+        // One wake-up must refill the buffer, even when Windows delays the next wake-up.
+        repeat(16) {
+            if (pendingOffset == pendingSize) {
+                if (reachedEnd || needsNativeFormat) return
+                pendingOffset = 0
+                pendingSize = readChunk(deck, sink.format)
+                if (pendingSize == 0) {
+                    reachedEnd = true
+                    return
+                }
+            }
+            val written = sink.write(pending, pendingOffset, pendingSize - pendingOffset)
+            if (written == 0) return
+            pendingOffset += written
+            lastWriteAt = System.nanoTime()
+            if (stallReported) onPlaying(deck.trackId)
+            stallReported = false
+        }
+    }
+
     private fun tick() {
         val deck = active ?: return
         val sink = output ?: return
+        fillOutput(deck, sink)
         if (pendingOffset < pendingSize) {
-            val written = sink.write(pending, pendingOffset, pendingSize - pendingOffset)
-            pendingOffset += written
-            if (written > 0) {
-                lastWriteAt = System.nanoTime()
-                if (stallReported) onPlaying(deck.trackId)
-                stallReported = false
+            if (!stallReported && System.nanoTime() - lastWriteAt > 3_000_000_000L) {
+                stallReported = true
+                onStalled(deck.trackId)
             }
-            else if (!stallReported && System.nanoTime() - lastWriteAt > 3_000_000_000L) { stallReported = true; onStalled(deck.trackId) }
         } else if (needsNativeFormat) {
             if (sink.queuedFrames == 0) {
                 configureOutput(deck)
-                output!!.start()
+                startOutput(deck)
             }
         } else if (reachedEnd) {
             if (sink.queuedFrames == 0) {
@@ -201,10 +229,6 @@ internal class DesktopStreamPlayer(
                 onProgress(deck.trackId, deck.durationMs, deck.durationMs)
                 onEnded(deck.trackId)
             }
-        } else {
-            pendingOffset = 0
-            pendingSize = readChunk(deck, sink.format)
-            if (pendingSize == 0) reachedEnd = true
         }
         publishProgress()
     }
@@ -259,7 +283,8 @@ internal class DesktopStreamPlayer(
     }
 
     private fun finishFade() {
-        outgoing?.close(); outgoing = null
+        val previous = outgoing ?: return
+        previous.close(); outgoing = null
         active?.let { deck ->
             deck.rate = 1.0
             needsNativeFormat = output?.format != deck.format
@@ -302,7 +327,7 @@ internal class DesktopStreamPlayer(
         if (needsNativeFormat) configureOutput(deck)
         playing = resume
         reachedEnd = false
-        if (resume) { output?.start(); onPlaying(deck.trackId) }
+        if (resume) { startOutput(deck); onPlaying(deck.trackId) }
         publishProgress(force = true)
     }
 

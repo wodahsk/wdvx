@@ -12,7 +12,7 @@ import java.util.UUID
 
 /** All interfaces belong to the calling audio thread's COM apartment. */
 internal class WindowsWasapiOutput private constructor(
-    override val format: PcmFormat,
+    sourceFormat: PcmFormat,
     exclusive: Boolean,
     deviceId: String?,
 ) : DesktopPcmOutput {
@@ -21,9 +21,13 @@ internal class WindowsWasapiOutput private constructor(
     private var device: ComObject? = null
     private var client: ComObject? = null
     private var render: ComObject? = null
+    private val padding = IntByReference()
+    private val renderBuffer = PointerByReference()
     private var bufferFrames = 0
     private var writtenFrames = 0L
     private var closed = false
+    override var format = sourceFormat
+        private set
     override lateinit var description: PlaybackAudioOutput
         private set
 
@@ -34,29 +38,32 @@ internal class WindowsWasapiOutput private constructor(
             client = activate(device!!)
             val mix = PointerByReference()
             client!!.check(8, "Read the device format", mix)
-            val mixFormat = try { readWaveFormat(mix.value) } finally { ole.CoTaskMemFree(mix.value) }
-            val wave = waveFormat(format, extensible = true)
-            var selectedWave = wave
-            if (exclusive) {
-                var supported = client!!.call(7, 1, wave, null)
-                if (supported != 0 && format.channels <= 2) {
-                    selectedWave = waveFormat(format, extensible = false)
-                    supported = client!!.call(7, 1, selectedWave, null)
+            val mixFormat = try {
+                val deviceFormat = readWaveFormat(mix.value)
+                val wave = waveFormat(sourceFormat, extensible = true)
+                var selectedWave = wave
+                if (exclusive) {
+                    var supported = client!!.call(7, 1, wave, null)
+                    if (supported != 0 && sourceFormat.channels <= 2) {
+                        selectedWave = waveFormat(sourceFormat, extensible = false)
+                        supported = client!!.call(7, 1, selectedWave, null)
+                    }
+                    checked(supported, "This device doesn't support exclusive ${sourceFormat.sampleRate} Hz / ${sourceFormat.bitsPerSample}-bit audio")
+                    if (supported != 0) throw IOException("The device cannot provide this exact format in exclusive mode.")
                 }
-                checked(supported, "This device doesn't support exclusive ${format.sampleRate} Hz / ${format.bitsPerSample}-bit audio")
-                if (supported != 0) throw IOException("The device cannot provide this exact format in exclusive mode.")
+                val flags = if (exclusive) 0 else 0x88000000.toInt()
+                var status = initialize(selectedWave, exclusive, flags)
+                if (!exclusive && (status == 0x88890008.toInt() || status == 0x80070057.toInt())) {
+                    // A driver can decline automatic conversion while still accepting its own mixer format.
+                    reopenClient()
+                    status = initialize(mix.value, exclusive = false, flags = 0)
+                    if (status >= 0) format = deviceFormat
+                }
+                checked(status, "Open the audio device")
+                deviceFormat
+            } finally {
+                ole.CoTaskMemFree(mix.value)
             }
-            val flags = if (exclusive) 0 else 0x88000000.toInt()
-            var initialized = client!!.call(3, if (exclusive) 1 else 0, flags, 1_000_000L, 0L, selectedWave, null)
-            if (initialized == 0x88890019.toInt()) {
-                val alignedFrames = IntByReference()
-                client!!.check(4, "Read the aligned device buffer", alignedFrames)
-                client!!.close()
-                client = activate(device!!)
-                val duration = (10_000_000L * alignedFrames.value + format.sampleRate / 2) / format.sampleRate
-                initialized = client!!.call(3, if (exclusive) 1 else 0, flags, duration, 0L, selectedWave, null)
-            }
-            checked(initialized, "Open the audio device")
             val size = IntByReference()
             client!!.check(4, "Read the audio buffer size", size)
             bufferFrames = size.value
@@ -64,14 +71,31 @@ internal class WindowsWasapiOutput private constructor(
             val service = PointerByReference()
             client!!.check(14, "Open the audio render service", guid(RENDER_IID), service)
             render = ComObject(service.value)
-            description = PlaybackAudioOutput(format, if (exclusive) format else mixFormat,
+            description = PlaybackAudioOutput(sourceFormat, if (exclusive) format else mixFormat,
                 if (exclusive) PlaybackAudioOutputMode.EXCLUSIVE else PlaybackAudioOutputMode.SYSTEM_MIXER,
                 deviceName(device!!), processingApplied = false)
         } catch (failure: Throwable) { close(); throw failure }
     }
 
+    private fun initialize(wave: Pointer, exclusive: Boolean, flags: Int): Int {
+        val mode = if (exclusive) 1 else 0
+        val status = client!!.call(3, mode, flags, 1_000_000L, 0L, wave, null)
+        if (status != 0x88890019.toInt()) return status
+        val alignedFrames = IntByReference()
+        client!!.check(4, "Read the aligned device buffer", alignedFrames)
+        val sampleRate = wave.getInt(4)
+        val duration = (10_000_000L * alignedFrames.value + sampleRate / 2) / sampleRate
+        reopenClient()
+        return client!!.call(3, mode, flags, duration, 0L, wave, null)
+    }
+
+    private fun reopenClient() {
+        client?.close()
+        client = null
+        client = activate(device!!)
+    }
+
     override val queuedFrames: Int get() {
-        val padding = IntByReference()
         client!!.check(6, "Read audio playback progress", padding)
         return padding.value.coerceAtLeast(0)
     }
@@ -79,9 +103,8 @@ internal class WindowsWasapiOutput private constructor(
     override fun write(bytes: ByteArray, offset: Int, length: Int): Int {
         val frames = minOf(length / format.frameSize, (bufferFrames - queuedFrames).coerceAtLeast(0))
         if (frames == 0) return 0
-        val data = PointerByReference()
-        render!!.check(3, "Acquire an audio buffer", frames, data)
-        try { data.value.write(0, bytes, offset, frames * format.frameSize) }
+        render!!.check(3, "Acquire an audio buffer", frames, renderBuffer)
+        try { renderBuffer.value.write(0, bytes, offset, frames * format.frameSize) }
         catch (failure: Throwable) { render!!.call(4, frames, 2); throw failure }
         render!!.check(4, "Submit the audio buffer", frames, 0)
         writtenFrames += frames
