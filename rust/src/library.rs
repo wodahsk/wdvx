@@ -8,7 +8,7 @@ use lofty::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs::{self, File},
     io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
@@ -218,14 +218,25 @@ impl Library {
 }
 
 pub fn scan_paths(inputs: &[PathBuf], artwork_dir: &Path) -> Vec<(PathBuf, Track)> {
-    let paths: BTreeSet<_> = inputs
-        .iter()
-        .flat_map(|input| WalkDir::new(input).follow_root_links(true))
-        .filter_map(std::result::Result::ok)
-        .filter(|entry| is_audio_path(entry.path()))
-        .filter_map(|entry| entry.into_path().canonicalize().ok())
-        .filter(|path| path.is_file() && path.to_str().is_some())
-        .collect();
+    // Preserve input order (explicit file arguments are a queue the
+    // caller composed); only deduplicate exact paths.
+    let mut seen = HashSet::new();
+    let mut paths = Vec::new();
+    for input in inputs {
+        for entry in WalkDir::new(input).follow_root_links(true).filter_map(std::result::Result::ok) {
+            let path = entry.path();
+            if !is_audio_path(path) {
+                continue;
+            }
+            let Ok(path) = path.canonicalize() else {
+                continue;
+            };
+            if !path.is_file() || path.to_str().is_none() || !seen.insert(path.clone()) {
+                continue;
+            }
+            paths.push(path);
+        }
+    }
     paths
         .into_iter()
         .map(|path| {
