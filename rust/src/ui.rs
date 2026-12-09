@@ -1173,7 +1173,7 @@ impl App {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("Search local music")
-                    .desired_width((ui.available_width() - 145.0).max(120.0)),
+                    .desired_width((ui.available_width() - 230.0).max(120.0)),
             );
             if search.changed() && matches!(self.page, Page::Settings | Page::Charts) {
                 self.back
