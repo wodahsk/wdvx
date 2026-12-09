@@ -124,6 +124,7 @@ pub struct App {
     listening_to: Option<PathBuf>,
     session: Option<Session>,
     analyzing: HashSet<PathBuf>,
+    last_publish: Instant,
 }
 
 impl App {
@@ -171,6 +172,7 @@ impl App {
             listening_to: None,
             session: None,
             analyzing: HashSet::new(),
+            last_publish: Instant::now(),
         };
         app.theme();
         app.share_playback();
@@ -588,6 +590,7 @@ impl App {
                 self.player.position(),
             );
             session.volume(self.library.volume);
+            self.last_publish = Instant::now();
         }
     }
 
@@ -817,6 +820,14 @@ impl App {
                 self.message = error.to_string();
                 self.publish_playback(false);
             }
+        }
+        // The MPRIS backend reports the last published position verbatim
+        // instead of extrapolating it, so refresh it while playing.
+        if self.session.is_some()
+            && self.player.playing()
+            && self.last_publish.elapsed() >= Duration::from_secs(5)
+        {
+            self.publish_playback(false);
         }
         self.maybe_start_crossfade();
         if self.player.ended() {
