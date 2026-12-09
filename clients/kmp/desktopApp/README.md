@@ -63,6 +63,17 @@ jpackage --type app-image --name wdvx --app-version X.Y.Z --input input --main-j
 
 On Windows, use `--icon app_icons/wdvx.ico`. The portable package includes Java. Open `wdvx.exe` on Windows or `bin/wdvx` on Linux.
 
+### Linux ARM64 (Debian / Raspberry Pi)
+
+The Linux x64 portable package does not run on ARM64. Build on the ARM64 machine so Compose, Skiko, and FFmpeg resolve their Linux ARM64 natives, or reuse an existing uber JAR and supply the matching ARM64 platform JARs (Skiko runtime and FFmpeg) ahead of it on the classpath.
+
+Requirements on Debian/Raspberry Pi OS:
+
+- JDK or JRE 21 for ARM64 (`openjdk-21-jre`, or a Temurin JRE 21 AArch64 tarball extracted as `jre-aarch64/` next to the JAR).
+- `pipewire-alsa` (`sudo apt install pipewire-alsa`) so JavaSound playback uses the PipeWire system mixer. When no output device was selected, wdvx now prefers the ALSA default mixer instead of opening a hardware device directly; the direct path bypasses PipeWire/PulseAudio routing and volume control.
+
+Use `packaging/linux-arm64/wdvx-arm64.sh` from an extracted portable package root (it expects `lib/app/convx.jar`, the ARM64 platform JARs in `lib-arm64/`, `jre-aarch64/`, and `asoundrc-wdvx`). The launcher scopes the ALSA default PCM to PipeWire for the wdvx process only and falls back to the X11 renderer with software Mesa (`llvmpipe`) where the native Wayland EGL path fails, such as on Raspberry Pi vc4 hardware. All of these environment variables can be overridden to try hardware rendering first.
+
 ## License and credits
 
 wdvx's code and visual assets are licensed under the [GPL-3.0](../../../LICENSE). See [NOTICE](../../../NOTICE) for credits to the original Convx project and third-party notices. When distributing the package, include both files and make the corresponding source code available.

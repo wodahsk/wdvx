@@ -5,6 +5,7 @@ import java.io.IOException
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
+import javax.sound.sampled.Mixer
 import javax.sound.sampled.SourceDataLine
 
 internal data class DesktopAudioDevice(val id: String, val name: String)
@@ -53,10 +54,20 @@ internal object DesktopPcmOutputs {
     }
 }
 
+// On Linux, AudioSystem.getLine() opens a hardware device directly and
+// bypasses the ALSA default PCM, so system routing (PipeWire/PulseAudio)
+// and volume control are skipped. Prefer the ALSA default mixer when no
+// explicit device was selected (or the selected device is unavailable).
+private fun systemDefaultMixerInfo(): Mixer.Info? {
+    if (!System.getProperty("os.name").startsWith("Linux", true)) return null
+    return AudioSystem.getMixerInfo().firstOrNull { it.name.contains("[default]") }
+}
+
 private class JavaSoundPcmOutput(override val format: PcmFormat, deviceId: String?) : DesktopPcmOutput {
     private val info = DataLine.Info(SourceDataLine::class.java, format.javaFormat())
     private val mixerInfo = deviceId?.let { id -> AudioSystem.getMixerInfo().withIndex()
         .firstOrNull { "javasound:${it.index}:${it.value.name}" == id }?.value }
+        ?: systemDefaultMixerInfo()
     private val line = (mixerInfo?.let { AudioSystem.getMixer(it).getLine(info) }
         ?: AudioSystem.getLine(info)) as SourceDataLine
     private var basePosition = 0L

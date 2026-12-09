@@ -1,0 +1,18 @@
+# Scoped ALSA configuration for wdvx on Debian/ARM64: makes the ALSA
+# default PCM go through PipeWire for this process only (see
+# wdvx-arm64.sh). Requires the pipewire-alsa package, which provides
+# libasound_module_pcm_pipewire.so. Loaded after the system alsa.conf
+# via ALSA_CONFIG_PATH, so no ~/.asoundrc or system change is needed.
+pcm.!default {
+    type pipewire
+    playback_node "-1"
+    capture_node "-1"
+    hint {
+        show on
+        description "Default ALSA Output (currently PipeWire Media Server)"
+    }
+}
+
+ctl.!default {
+    type pipewire
+}
