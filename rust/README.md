@@ -2,6 +2,19 @@
 
 This is a separate Rust port of the local desktop player in [wdvx v0.4.2](https://github.com/wodahsk/wdvx/releases/tag/v0.4.2). It runs without Java: the release is a single native binary (about 24 MB on ARM64) instead of a bundled JRE plus application JAR, which makes it a lighter alternative for Linux laptops and single-board computers such as the Raspberry Pi 4.
 
+## Status: incomplete, but more optimized
+
+**This Rust port is incomplete.** It is an alternative, work-in-progress implementation, not a full replacement for the Java build yet. It is, however, more optimized for low-power Linux machines: one native binary with no JVM to install or start, built and tested on a Raspberry Pi 4 where the Java package needs heavy software rendering.
+
+Still missing or simplified compared with the Java build:
+
+- Equalizer, custom player editor, network shares, and modules.
+- Direct Last.fm login (share playback via MPRIS and let Pano Scrobbler handle Last.fm instead).
+- AutoMix is a lighter implementation than the Java smart renderer: analysis-based equal-power transitions without tempo stretching (WSOLA), bass swap, or filter sweeps, degrading to a plain crossfade when analysis is unavailable.
+- The interface is new and still evolving; expect rough edges.
+
+For the complete feature set, use the Java desktop build (wdvx v0.4.2). Use this Rust port if you want the lighter native build or want to help develop the port.
+
 ## Run on Linux ARM64
 
 Extract `wdvx-rust-linux-arm64.tar.gz` and run `./wdvx-rust/wdvx-rust` from the extraction folder. The binary was built against Debian 12 ARM64's libraries. Use a 64-bit OS and a graphical desktop with OpenGL, ALSA and its system-default output. On PipeWire systems, `pipewire-alsa` provides the ALSA default route. The native chooser uses the desktop portal or Zenity; **Settings → Music folders → Add path** also works without a chooser.
@@ -25,7 +38,7 @@ Close v0.4.2 before using **Settings → Import wdvx 0.4.2**. The default source
 
 The Rust index is `~/.local/share/wdvx-rust/library.json` (or `$XDG_DATA_HOME/wdvx-rust/library.json`). `WDVX_RUST_DATA_DIR` overrides the Rust data folder. Import does not write to the old profile.
 
-This port uses a new interface. It does not yet include AutoMix, crossfade, the equalizer, the custom player editor, network shares, modules, or direct Last.fm login.
+This port uses a new interface. See **Status** above for the current feature gaps compared with the Java build.
 
 ## Build from source
 
