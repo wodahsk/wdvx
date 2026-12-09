@@ -1,0 +1,22 @@
+[package]
+name = "wdvx-rust"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "A local music player for Linux, including ARM64"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+lofty = "0.24"
+percent-encoding = "2"
+rand = "0.8"
+rfd = "0.17"
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-all"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
+tempfile = "3"
+walkdir = "2"

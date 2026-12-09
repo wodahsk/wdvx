@@ -1,0 +1,74 @@
+//! Opt-in media controls and playback sharing with the Linux desktop.
+
+use crate::library::Track;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use souvlaki::{
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+};
+use std::{
+    sync::mpsc::{self, Receiver},
+    time::Duration,
+};
+
+pub struct Session {
+    controls: MediaControls,
+    events: Receiver<MediaControlEvent>,
+}
+
+impl Session {
+    pub fn open(context: eframe::egui::Context) -> Result<Self, String> {
+        let (send, events) = mpsc::channel();
+        let mut controls = MediaControls::new(PlatformConfig {
+            display_name: "wdvx",
+            dbus_name: "wdvx",
+            hwnd: None,
+        })
+        .map_err(|error| format!("Couldn't create media controls: {error:?}"))?;
+        controls
+            .attach(move |event| {
+                let _ = send.send(event);
+                context.request_repaint();
+            })
+            .map_err(|error| format!("Couldn't connect to the desktop media session: {error:?}"))?;
+        Ok(Self { controls, events })
+    }
+
+    pub fn event(&self) -> Option<MediaControlEvent> {
+        self.events.try_recv().ok()
+    }
+
+    pub fn track(&mut self, track: Option<&Track>, duration: Option<Duration>) {
+        let Some(track) = track else {
+            let _ = self.controls.set_metadata(MediaMetadata::default());
+            return;
+        };
+        const FILE_ESCAPE: &AsciiSet = &CONTROLS.add(b' ').add(b'%').add(b'#').add(b'?').add(b'"');
+        let artist = track.artists.join(", ");
+        let cover = track.artwork.as_ref().map(|path| {
+            format!(
+                "file://{}",
+                utf8_percent_encode(&path.to_string_lossy(), FILE_ESCAPE)
+            )
+        });
+        let _ = self.controls.set_metadata(MediaMetadata {
+            title: Some(&track.title),
+            artist: (!artist.is_empty()).then_some(&artist),
+            album: (!track.album.is_empty()).then_some(&track.album),
+            cover_url: cover.as_deref(),
+            duration,
+        });
+    }
+
+    pub fn status(&mut self, status: Option<bool>, position: Duration) {
+        let progress = Some(MediaPosition(position));
+        let _ = self.controls.set_playback(match status {
+            Some(true) => MediaPlayback::Playing { progress },
+            Some(false) => MediaPlayback::Paused { progress },
+            None => MediaPlayback::Stopped,
+        });
+    }
+
+    pub fn volume(&mut self, volume: f32) {
+        let _ = self.controls.set_volume(f64::from(volume));
+    }
+}

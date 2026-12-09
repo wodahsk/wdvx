@@ -1,0 +1,42 @@
+# wdvx for Linux in Rust
+
+This is a separate Rust port of the local desktop player in [wdvx v0.4.2](https://github.com/wodahsk/wdvx/releases/tag/v0.4.2). It runs without Java: the release is a single native binary (about 24 MB on ARM64) instead of a bundled JRE plus application JAR, which makes it a lighter alternative for Linux laptops and single-board computers such as the Raspberry Pi 4.
+
+## Run on Linux ARM64
+
+Extract `wdvx-rust-linux-arm64.tar.gz` and run `./wdvx-rust/wdvx-rust` from the extraction folder. The binary was built against Debian 12 ARM64's libraries. Use a 64-bit OS and a graphical desktop with OpenGL, ALSA and its system-default output. On PipeWire systems, `pipewire-alsa` provides the ALSA default route. The native chooser uses the desktop portal or Zenity; **Settings → Music folders → Add path** also works without a chooser.
+
+If a Wayland driver cannot open the window, try XWayland from a desktop that provides it:
+
+```sh
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./wdvx-rust/wdvx-rust
+```
+
+Install `ffmpeg` to use the audio converter and play formats the native decoder does not support, such as Opus.
+
+## Library and playback
+
+- Add folders or files, drop audio files into the window, or pass audio paths on the command line. Search by title, artist or album.
+- Right-click a song, album or playlist for **Add to Queue** or choose it on the album or playlist page. Manual additions play before the rest of the active album or playlist.
+- The app supports favourites, custom albums, playlist covers, listening history, and weekly, monthly, yearly and all-time Charts. Open **Lyrics** for embedded lyrics or nearby `.lrc` / `.txt` files.
+- Enable **Share playback with the desktop** in Settings for MPRIS controls and external scrobblers, such as Pano Scrobbler.
+
+Close v0.4.2 before using **Settings → Import wdvx 0.4.2**. The default source is `~/.local/share/convx` (or `$XDG_DATA_HOME/convx`). Import copies local library records, playlists, favourites, history and Charts to the Rust index. Entries that only referenced an online stream have no playable local file. Media stays in its existing location, so old paths must be accessible on this machine.
+
+The Rust index is `~/.local/share/wdvx-rust/library.json` (or `$XDG_DATA_HOME/wdvx-rust/library.json`). `WDVX_RUST_DATA_DIR` overrides the Rust data folder. Import does not write to the old profile.
+
+This port uses a new interface. It does not yet include AutoMix, crossfade, the equalizer, the custom player editor, network shares, modules, or direct Last.fm login.
+
+## Build from source
+
+Use a recent stable Rust toolchain. On Debian, install `build-essential`, `pkg-config`, and the development libraries for ALSA, Wayland, X11, EGL/GL, GTK 3, and D-Bus (`libasound2-dev`, `libwayland-dev`, `libxkbcommon-dev`, `libegl-dev`, `libglvnd-dev`, `libglx-dev`, `libx11-dev`, `libxext-dev`, `libgtk-3-dev`, `libglib2.0-dev`, `libcairo2-dev`, `libpango1.0-dev`, `libharfbuzz-dev`, `libfontconfig-dev`, `libfreetype-dev`, `libgdk-pixbuf-2.0-dev`, `libatk1.0-dev`, `libdbus-1-dev`). At runtime, `pipewire-alsa` is recommended so the ALSA default output goes through PipeWire; the portable packages also ship a scoped `asoundrc-wdvx` next to the binary, which the app loads automatically to route its default ALSA output to PipeWire.
+
+```sh
+cargo test --locked
+cargo build --release --locked
+./target/release/wdvx-rust
+```
+
+Run the same commands on the ARM64 machine for a native build. For a cross-build, install the `aarch64-unknown-linux-gnu` Rust target and configure an ARM64 linker and ARM64 ALSA development libraries.
+
+License: GPL-3.0. See `LICENSE` and `NOTICE`.
