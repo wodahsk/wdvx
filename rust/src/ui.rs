@@ -125,6 +125,7 @@ pub struct App {
     session: Option<Session>,
     analyzing: HashSet<PathBuf>,
     last_publish: Instant,
+    control: Option<std::sync::mpsc::Receiver<crate::control::ControlRequest>>,
 }
 
 impl App {
@@ -138,6 +139,7 @@ impl App {
             ),
         };
         let queue = std::mem::take(&mut library.playback);
+        let control = crate::control::serve(&dir);
         let mut app = Self {
             library,
             dir,
@@ -173,6 +175,7 @@ impl App {
             session: None,
             analyzing: HashSet::new(),
             last_publish: Instant::now(),
+            control,
         };
         app.theme();
         app.share_playback();
@@ -806,6 +809,28 @@ impl App {
 
     fn tick(&mut self) {
         self.finish_job();
+        if let Some(control) = &self.control {
+            while let Ok(request) = control.try_recv() {
+                let crate::control::ControlRequest::Command { action, respond } = request;
+                match action.as_str() {
+                    "toggle_shuffle" => {
+                        self.queue.toggle_shuffle();
+                        self.dirty = true;
+                    }
+                    "cycle_repeat" => {
+                        self.queue.repeat = self.queue.repeat.next();
+                        self.dirty = true;
+                    }
+                    _ => {}
+                }
+                let repeat = match self.queue.repeat {
+                    Repeat::Off => "Off",
+                    Repeat::All => "All",
+                    Repeat::One => "One",
+                };
+                let _ = respond.send((self.queue.shuffle, repeat));
+            }
+        }
         let dt = self.last_sample.elapsed().min(Duration::from_secs(1));
         self.account_listening();
         self.player.tick(dt);
@@ -825,7 +850,7 @@ impl App {
         // instead of extrapolating it, so refresh it while playing.
         if self.session.is_some()
             && self.player.playing()
-            && self.last_publish.elapsed() >= Duration::from_secs(5)
+            && self.last_publish.elapsed() >= Duration::from_secs(1)
         {
             self.publish_playback(false);
         }
@@ -1978,7 +2003,11 @@ impl eframe::App for App {
             .frame(frame)
             .show(ctx, |ui| self.content(ui));
         self.show_dialog(ctx);
-        if self.player.playing() || self.player.loading() || self.dirty && self.can_save {
+        if self.player.playing()
+            || self.player.loading()
+            || self.control.is_some()
+            || self.dirty && self.can_save
+        {
             ctx.request_repaint_after(Duration::from_millis(
                 if self.player.playing() || self.player.loading() {
                     100
