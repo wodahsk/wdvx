@@ -819,27 +819,43 @@ impl App {
 
     fn tick(&mut self) {
         self.finish_job();
-        if let Some(control) = &self.control {
-            while let Ok(request) = control.try_recv() {
-                let crate::control::ControlRequest::Command { action, respond } = request;
-                match action.as_str() {
-                    "toggle_shuffle" => {
-                        self.queue.toggle_shuffle();
-                        self.dirty = true;
-                    }
-                    "cycle_repeat" => {
-                        self.queue.repeat = self.queue.repeat.next();
-                        self.dirty = true;
-                    }
-                    _ => {}
+        let control_requests: Vec<crate::control::ControlRequest> = self
+            .control
+            .as_ref()
+            .map(|control| {
+                let mut requests = Vec::new();
+                while let Ok(request) = control.try_recv() {
+                    requests.push(request);
                 }
-                let repeat = match self.queue.repeat {
-                    Repeat::Off => "Off",
-                    Repeat::All => "All",
-                    Repeat::One => "One",
-                };
-                let _ = respond.send((self.queue.shuffle, repeat));
+                requests
+            })
+            .unwrap_or_default();
+        for request in control_requests {
+            let crate::control::ControlRequest::Command { action, respond } = request;
+            match action.as_str() {
+                "toggle_shuffle" => {
+                    self.queue.toggle_shuffle();
+                    self.dirty = true;
+                }
+                "cycle_repeat" => {
+                    self.queue.repeat = self.queue.repeat.next();
+                    self.dirty = true;
+                }
+                "rescan" => {
+                    let folders: Vec<PathBuf> =
+                        self.library.folders.iter().cloned().collect();
+                    if !folders.is_empty() {
+                        self.scan(folders, false);
+                    }
+                }
+                _ => {}
             }
+            let repeat = match self.queue.repeat {
+                Repeat::Off => "Off",
+                Repeat::All => "All",
+                Repeat::One => "One",
+            };
+            let _ = respond.send((self.queue.shuffle, repeat));
         }
         let dt = self.last_sample.elapsed().min(Duration::from_secs(1));
         self.account_listening();
@@ -1179,6 +1195,12 @@ impl App {
             {
                 self.browse_music(false);
             }
+            if ui
+                .add_enabled(enabled && !self.library.folders.is_empty(), egui::Button::new("Rescan"))
+                .clicked()
+            {
+                self.scan(self.library.folders.iter().cloned().collect(), false);
+            }
         });
     }
 
@@ -1492,10 +1514,28 @@ impl App {
                                 .collection(&page)
                                 .and_then(|list| list.artwork.as_ref())
                                 .is_some();
-                            let cover = if self.collection(&page).is_some() {
-                                self.collection_cover(&page)
-                            } else {
-                                Vec::new()
+                            let cover = match &page {
+                                Page::Album(key) => artwork_for(
+                                    &self.library,
+                                    &self.library.album_tracks(key),
+                                    1,
+                                ),
+                                Page::Artist(name) => {
+                                    let songs: Vec<PathBuf> = self
+                                        .library
+                                        .tracks
+                                        .iter()
+                                        .filter(|(_, track)| {
+                                            track
+                                                .artists
+                                                .iter()
+                                                .any(|artist| artist.eq_ignore_ascii_case(name))
+                                        })
+                                        .map(|(path, _)| path.clone())
+                                        .collect();
+                                    artwork_for(&self.library, &songs, 1)
+                                }
+                                _ => self.collection_cover(&page),
                             };
                             draw_cover(&mut self.artwork, ui, &cover, 38.0);
                             let text = if favorite {
