@@ -1,10 +1,12 @@
 use crate::{
+    analysis::TrackAnalysis,
     audio_converter::{self, Format},
     charts::{self, Charts, Period},
     legacy,
     library::{self, AlbumKey, Collection, Library, Result, Track},
     mpris::Session,
     playback::{Player, Queue, Repeat},
+    transition::{self, Mode as TransitionMode},
 };
 use chrono::{DateTime, Local};
 use eframe::egui::{
@@ -77,6 +79,7 @@ enum Job {
     Import(Box<legacy::Imported>),
     Cover(Page, PathBuf),
     Converted(usize),
+    Analyzed(PathBuf, Option<TrackAnalysis>),
     Cancelled,
 }
 
@@ -120,6 +123,7 @@ pub struct App {
     last_sample: Instant,
     listening_to: Option<PathBuf>,
     session: Option<Session>,
+    analyzing: HashSet<PathBuf>,
 }
 
 impl App {
@@ -166,6 +170,7 @@ impl App {
             last_sample: Instant::now(),
             listening_to: None,
             session: None,
+            analyzing: HashSet::new(),
         };
         app.theme();
         app.share_playback();
@@ -237,6 +242,28 @@ impl App {
         self.job(move || scan_job(paths, &art, play));
     }
 
+    fn ensure_analysis(&mut self, path: &Path) {
+        if self.work.is_some() || self.analyzing.contains(path) {
+            return;
+        }
+        let needs = self
+            .library
+            .tracks
+            .get(path)
+            .is_some_and(|track| track.analysis.is_none());
+        if !needs {
+            return;
+        }
+        self.analyzing.insert(path.to_path_buf());
+        let owned = path.to_path_buf();
+        self.job(move || {
+            Ok(Job::Analyzed(
+                owned.clone(),
+                crate::analysis::analyze(&owned),
+            ))
+        });
+    }
+
     fn browse_music(&mut self, folder: bool) {
         let art = self.dir.join("artwork");
         self.job(move || {
@@ -270,7 +297,10 @@ impl App {
         };
         self.work = None;
         match result {
-            Err(error) => self.message = error.to_string(),
+            Err(error) => {
+                self.analyzing.clear();
+                self.message = error.to_string();
+            }
             Ok(Job::Cancelled) => {}
             Ok(Job::Scan {
                 folders,
@@ -296,6 +326,16 @@ impl App {
                 }
             }
             Ok(Job::Converted(count)) => self.message = format!("Converted {count} files."),
+            Ok(Job::Analyzed(path, analysis)) => {
+                self.analyzing.remove(&path);
+                if let Some(analysis) = analysis {
+                    if let Some(track) = self.library.tracks.get_mut(&path) {
+                        track.analysis = Some(analysis);
+                    }
+                    self.changed();
+                    self.save();
+                }
+            }
         }
     }
 
@@ -573,6 +613,9 @@ impl App {
     }
 
     fn started(&mut self, path: &Path) {
+        if self.library.automix_enabled {
+            self.ensure_analysis(path);
+        }
         if self.queue.position_ms != 0 {
             self.seek(Duration::from_millis(self.queue.position_ms));
         }
@@ -584,6 +627,15 @@ impl App {
     }
 
     fn begin(&mut self, path: &Path, position_ms: u64) {
+        self.begin_inner(path, position_ms, None);
+    }
+
+    fn begin_inner(
+        &mut self,
+        path: &Path,
+        position_ms: u64,
+        fade: Option<(Duration, Duration)>,
+    ) {
         self.queue.position_ms = position_ms;
         self.dirty = true;
         self.listening_to = None;
@@ -603,7 +655,17 @@ impl App {
             .tracks
             .get(path)
             .map_or(0, |track| track.duration_ms);
-        match self.player.play(path, self.library.volume, duration) {
+        let played = match fade {
+            Some((fade_duration, cue)) => self.player.play_crossfade(
+                path,
+                self.library.volume,
+                duration,
+                fade_duration,
+                cue,
+            ),
+            None => self.player.play(path, self.library.volume, duration),
+        };
+        match played {
             Ok(true) => self.started(path),
             Ok(false) => self.publish_playback(true),
             Err(error) => {
@@ -632,6 +694,72 @@ impl App {
             self.queue.position_ms = 0;
             self.publish_playback(false);
             self.save();
+        }
+    }
+
+    fn maybe_start_crossfade(&mut self) {
+        let mode = TransitionMode::from_settings(
+            self.library.crossfade_enabled,
+            self.library.automix_enabled,
+        );
+        if mode == TransitionMode::Off
+            || !self.player.loaded()
+            || self.player.ended()
+            || self.player.loading()
+        {
+            return;
+        }
+        let Some(current_path) = self.queue.current.clone() else {
+            return;
+        };
+        let Some(next_path) = self.queue.peek_next(true) else {
+            return;
+        };
+        if mode == TransitionMode::Smart {
+            self.ensure_analysis(&current_path);
+            self.ensure_analysis(&next_path);
+        }
+        let plan = {
+            let Some(current) = self.library.tracks.get(&current_path) else {
+                return;
+            };
+            let Some(next) = self.library.tracks.get(&next_path) else {
+                return;
+            };
+            let duration = self
+                .player
+                .duration
+                .map(|d| d.as_secs_f64())
+                .filter(|d| *d > 0.0)
+                .unwrap_or(current.duration_ms as f64 / 1000.0);
+            let sequential = current.album_key().is_some()
+                && current.album_key() == next.album_key()
+                && matches!((current.number, next.number), (Some(c), Some(n)) if n == c + 1);
+            transition::plan(
+                mode,
+                duration,
+                self.player.position().as_secs_f64(),
+                self.library.crossfade_duration_ms as f64 / 1000.0,
+                current.analysis.as_ref(),
+                next.analysis.as_ref(),
+                current,
+                next,
+                sequential,
+            )
+        };
+        if !plan.should_start || plan.fade <= 0.0 {
+            return;
+        }
+        self.account_listening();
+        if let Some(next) = self.queue.advance(true) {
+            self.begin_inner(
+                &next,
+                (plan.cue * 1000.0) as u64,
+                Some((
+                    Duration::from_secs_f64(plan.fade),
+                    Duration::from_secs_f64(plan.cue),
+                )),
+            );
         }
     }
 
@@ -675,7 +803,9 @@ impl App {
 
     fn tick(&mut self) {
         self.finish_job();
+        let dt = self.last_sample.elapsed().min(Duration::from_secs(1));
         self.account_listening();
+        self.player.tick(dt);
         match self.player.finish_loading(self.library.volume) {
             Ok(true) => {
                 if let Some(path) = self.queue.current.clone() {
@@ -688,6 +818,7 @@ impl App {
                 self.publish_playback(false);
             }
         }
+        self.maybe_start_crossfade();
         if self.player.ended() {
             self.player.stop();
             self.next(true);
@@ -1504,6 +1635,41 @@ impl App {
                  then enable this to share playback (MPRIS) with it.",
             );
         }
+        ui.heading("Playback");
+        if ui
+            .checkbox(&mut self.library.crossfade_enabled, "Crossfade")
+            .changed()
+        {
+            self.dirty = true;
+            self.save();
+        }
+        ui.label("Blend the end of a song into the next one.");
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Transition duration: {} seconds",
+                self.library.crossfade_duration_ms / 1000
+            ));
+            if ui.button("-").clicked() {
+                self.library.crossfade_duration_ms =
+                    self.library.crossfade_duration_ms.saturating_sub(1000).max(1000);
+                self.dirty = true;
+                self.save();
+            }
+            if ui.button("+").clicked() {
+                self.library.crossfade_duration_ms =
+                    (self.library.crossfade_duration_ms + 1000).min(12_000);
+                self.dirty = true;
+                self.save();
+            }
+        });
+        if ui
+            .checkbox(&mut self.library.automix_enabled, "AutoMix")
+            .changed()
+        {
+            self.dirty = true;
+            self.save();
+        }
+        ui.label("Choose transitions using the track's timing and analysis.");
         ui.separator();
         ui.heading("Music folders");
         ui.horizontal(|ui| {

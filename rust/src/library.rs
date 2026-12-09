@@ -62,6 +62,7 @@ pub struct Track {
     pub added_at: i64,
     pub downloaded: bool,
     pub lyrics: Option<String>,
+    pub analysis: Option<crate::analysis::TrackAnalysis>,
 }
 
 impl Track {
@@ -115,6 +116,9 @@ pub struct Library {
     pub volume: f32,
     pub dark: bool,
     pub share_playback: bool,
+    pub crossfade_enabled: bool,
+    pub crossfade_duration_ms: u64,
+    pub automix_enabled: bool,
     pub legacy_imported: bool,
     pub playback: crate::playback::Queue,
 }
@@ -135,6 +139,9 @@ impl Default for Library {
             volume: 1.0,
             dark: true,
             share_playback: false,
+            crossfade_enabled: false,
+            crossfade_duration_ms: 5_000,
+            automix_enabled: false,
             legacy_imported: false,
             playback: Default::default(),
         }

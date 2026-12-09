@@ -1,11 +1,13 @@
 //! wdvx desktop for Linux.
 
+mod analysis;
 mod audio_converter;
 mod charts;
 mod legacy;
 mod library;
 mod mpris;
 mod playback;
+mod transition;
 mod ui;
 
 use std::path::PathBuf;

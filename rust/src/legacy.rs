@@ -188,6 +188,7 @@ pub fn read(dir: &Path, artwork_dir: &Path) -> Result<Imported> {
             added_at: old.added_at,
             downloaded,
             lyrics: old.lyrics_text,
+            analysis: None,
         };
         if favorite {
             library.favorite_tracks.insert(path.clone());
