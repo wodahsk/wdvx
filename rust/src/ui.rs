@@ -125,6 +125,7 @@ pub struct App {
     session: Option<Session>,
     analyzing: HashSet<PathBuf>,
     last_publish: Instant,
+    last_pos: Duration,
     control: Option<std::sync::mpsc::Receiver<crate::control::ControlRequest>>,
 }
 
@@ -175,6 +176,7 @@ impl App {
             session: None,
             analyzing: HashSet::new(),
             last_publish: Instant::now(),
+            last_pos: Duration::ZERO,
             control,
         };
         app.theme();
@@ -628,6 +630,7 @@ impl App {
         self.library.record(path, Local::now(), 1, 0);
         self.listening_to = Some(path.to_owned());
         self.last_sample = Instant::now();
+        self.last_pos = self.player.position();
         self.changed();
         self.publish_playback(true);
     }
@@ -792,6 +795,7 @@ impl App {
         } else if self.player.loaded() {
             self.dirty = true;
         }
+        self.last_pos = self.player.position();
         self.publish_playback(false);
     }
 
@@ -860,6 +864,53 @@ impl App {
         {
             self.publish_playback(false);
         }
+        // Gapless (no crossfade): append the pre-decoded next track to
+        // the current sink shortly before the end so it starts without
+        // a pause; promote queue/metadata once it becomes audible.
+        if !self.library.crossfade_enabled && self.player.loaded() && !self.player.ended() {
+            if let Some(queued) = self.player.queued_info() {
+                let queued_path = queued.path.clone();
+                let outgoing = queued.from;
+                let incoming = queued.into;
+                let pos = self.player.position();
+                if pos < self.last_pos || (!outgoing.is_zero() && pos >= outgoing) {
+                    self.player.take_queued();
+                    self.account_listening();
+                    if self.queue.current.as_ref() == Some(&queued_path) {
+                        self.queue.position_ms = pos.as_millis() as u64;
+                        self.player.duration = Some(incoming);
+                        self.listening_to = Some(queued_path);
+                        self.dirty = true;
+                        self.publish_playback(true);
+                    } else if let Some(next) = self.queue.advance(false) {
+                        debug_assert_eq!(next, queued_path);
+                        self.queue.position_ms = pos.as_millis() as u64;
+                        self.player.duration = Some(incoming);
+                        self.listening_to = Some(queued_path);
+                        self.dirty = true;
+                        self.publish_playback(true);
+                    }
+                }
+            } else if let (Some(current_path), Some(next_path)) = (
+                self.queue.current.clone(),
+                self.queue.peek_next(true),
+            ) {
+                let duration = self.player.duration.unwrap_or_else(|| {
+                    self.library
+                        .tracks
+                        .get(&current_path)
+                        .map_or(Duration::ZERO, |t| Duration::from_millis(t.duration_ms))
+                });
+                if !duration.is_zero()
+                    && duration.saturating_sub(self.player.position())
+                        <= Duration::from_secs(10)
+                {
+                    self.player.ensure_preload(&next_path);
+                    self.player.append_preloaded();
+                }
+            }
+        }
+        self.last_pos = self.player.position();
         self.maybe_start_crossfade();
         if self.player.ended() {
             self.player.stop();

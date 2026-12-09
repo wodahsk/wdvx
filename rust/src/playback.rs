@@ -174,6 +174,15 @@ struct FadeIn {
     total: Duration,
 }
 
+/// A track already appended to the current sink for gapless playback:
+/// it becomes audible when the outgoing source ends. Durations are of
+/// the outgoing (`from`) and incoming (`into`) tracks.
+pub struct Queued {
+    pub path: PathBuf,
+    pub from: Duration,
+    pub into: Duration,
+}
+
 /// Equal-power crossfade gains, matching the Java desktop envelope.
 pub fn incoming_gain(progress: f32) -> f32 {
     (progress.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin()
@@ -192,6 +201,7 @@ pub struct Player {
     fade_in: Option<FadeIn>,
     pending_fade: Option<Duration>,
     preloaded: Option<(PathBuf, Receiver<Result<Decoded>>)>,
+    queued: Option<Queued>,
     base_volume: f32,
     pub duration: Option<Duration>,
 }
@@ -403,6 +413,44 @@ impl Player {
         }
     }
 
+    /// Append the pre-decoded next track to the current sink for
+    /// gapless playback. Returns its path when appended. The caller
+    /// promotes it to "current" once it actually becomes audible
+    /// (position wraps or passes the outgoing duration).
+    pub fn append_preloaded(&mut self) -> Option<PathBuf> {
+        if self.queued.is_some() || self.sink.is_none() {
+            return None;
+        }
+        let (path, receiver) = self.preloaded.take()?;
+        match receiver.try_recv() {
+            Ok(Ok(source)) => {
+                let into = source.total_duration().unwrap_or_default();
+                let from = self.duration.unwrap_or_default();
+                self.sink.as_ref()?.append(source);
+                self.queued = Some(Queued {
+                    path: path.clone(),
+                    from,
+                    into,
+                });
+                Some(path)
+            }
+            Ok(Err(_)) => None,
+            Err(TryRecvError::Empty) => {
+                self.preloaded = Some((path, receiver));
+                None
+            }
+            Err(TryRecvError::Disconnected) => None,
+        }
+    }
+
+    pub fn queued_info(&self) -> Option<&Queued> {
+        self.queued.as_ref()
+    }
+
+    pub fn take_queued(&mut self) -> Option<Queued> {
+        self.queued.take()
+    }
+
     pub fn finish_loading(&mut self, volume: f32) -> Result<bool> {
         let Some(receiver) = &self.decoding else {
             return Ok(false);
@@ -487,6 +535,7 @@ impl Player {
         self.fade_in = None;
         self.pending_fade = None;
         self.preloaded = None;
+        self.queued = None;
         self.duration = None;
     }
 }
