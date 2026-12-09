@@ -725,7 +725,7 @@ impl App {
             self.ensure_analysis(&current_path);
             self.ensure_analysis(&next_path);
         }
-        let plan = {
+        let (plan, preload) = {
             let Some(current) = self.library.tracks.get(&current_path) else {
                 return;
             };
@@ -741,7 +741,7 @@ impl App {
             let sequential = current.album_key().is_some()
                 && current.album_key() == next.album_key()
                 && matches!((current.number, next.number), (Some(c), Some(n)) if n == c + 1);
-            transition::plan(
+            let plan = transition::plan(
                 mode,
                 duration,
                 self.player.position().as_secs_f64(),
@@ -751,8 +751,14 @@ impl App {
                 current,
                 next,
                 sequential,
-            )
+            );
+            let preload =
+                duration - self.player.position().as_secs_f64() <= plan.fade + 10.0;
+            (plan, preload)
         };
+        if preload {
+            self.player.ensure_preload(&next_path);
+        }
         if !plan.should_start || plan.fade <= 0.0 {
             return;
         }

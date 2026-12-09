@@ -191,8 +191,20 @@ pub struct Player {
     fading: Option<FadingOut>,
     fade_in: Option<FadeIn>,
     pending_fade: Option<Duration>,
+    preloaded: Option<(PathBuf, Receiver<Result<Decoded>>)>,
     base_volume: f32,
     pub duration: Option<Duration>,
+}
+
+fn prepare_decoder(path: &Path) -> Result<Decoded> {
+    let file = File::open(path)?;
+    match Decoder::try_from(file) {
+        Ok(decoder) => Ok(decoder),
+        Err(_) => {
+            let wav = crate::audio_converter::decode_to_wav(path)?;
+            Ok(Decoder::try_from(wav)?)
+        }
+    }
 }
 
 impl Player {
@@ -208,12 +220,9 @@ impl Player {
             Err(_) => {
                 // FFmpeg is only needed for formats without a decoder in Symphonia, such as Opus.
                 let (sender, receiver) = mpsc::channel();
-                let path = path.to_path_buf();
+                let owned = path.to_path_buf();
                 std::thread::spawn(move || {
-                    let _ = sender.send(
-                        crate::audio_converter::decode_to_wav(&path)
-                            .and_then(|file| Ok(Decoder::try_from(file)?)),
-                    );
+                    let _ = sender.send(prepare_decoder(&owned));
                 });
                 self.decoding = Some(receiver);
                 Ok(false)
@@ -263,6 +272,28 @@ impl Player {
     /// Start `path` at `cue`, fading the current track out over `fade`
     /// (equal-power) while the new one fades in. Without a loaded track
     /// this is a plain play. Returns false while decoding in background.
+    /// Start decoding `path` in the background so a later crossfade to
+    /// it does not block the UI thread (or leave an audible gap) while
+    /// the format is being probed/decoded.
+    pub fn ensure_preload(&mut self, path: &Path) {
+        if self.decoding.is_some() {
+            return;
+        }
+        if self
+            .preloaded
+            .as_ref()
+            .is_some_and(|(preloaded, _)| preloaded == path)
+        {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let owned = path.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = sender.send(prepare_decoder(&owned));
+        });
+        self.preloaded = Some((path.to_path_buf(), receiver));
+    }
+
     pub fn play_crossfade(
         &mut self,
         path: &Path,
@@ -273,6 +304,36 @@ impl Player {
     ) -> Result<bool> {
         let has_current = self.sink.is_some();
         self.duration = (duration_ms > 0).then(|| Duration::from_millis(duration_ms));
+        if self
+            .preloaded
+            .as_ref()
+            .is_some_and(|(preloaded, _)| preloaded == path)
+        {
+            let (_, receiver) = self.preloaded.take().unwrap();
+            match receiver.try_recv() {
+                Ok(Ok(mut source)) => {
+                    if !cue.is_zero() {
+                        let _ = source.try_seek(cue);
+                    }
+                    if has_current {
+                        self.begin_fade(fade);
+                    }
+                    self.start(source, volume)?;
+                    return Ok(true);
+                }
+                Ok(Err(error)) => return Err(error),
+                Err(TryRecvError::Empty) => {
+                    self.decoding = Some(receiver);
+                    if has_current && !fade.is_zero() {
+                        self.pending_fade = Some(fade);
+                    }
+                    return Ok(false);
+                }
+                Err(TryRecvError::Disconnected) => {
+                    return Err("The audio decoder stopped".into());
+                }
+            }
+        }
         let file = File::open(path)?;
         match Decoder::try_from(file) {
             Ok(mut source) => {
@@ -287,12 +348,9 @@ impl Player {
             }
             Err(_) => {
                 let (sender, receiver) = mpsc::channel();
-                let path = path.to_path_buf();
+                let owned = path.to_path_buf();
                 std::thread::spawn(move || {
-                    let _ = sender.send(
-                        crate::audio_converter::decode_to_wav(&path)
-                            .and_then(|file| Ok(Decoder::try_from(file)?)),
-                    );
+                    let _ = sender.send(prepare_decoder(&owned));
                 });
                 self.decoding = Some(receiver);
                 if has_current && !fade.is_zero() {
@@ -428,6 +486,7 @@ impl Player {
         self.fading = None;
         self.fade_in = None;
         self.pending_fade = None;
+        self.preloaded = None;
         self.duration = None;
     }
 }
