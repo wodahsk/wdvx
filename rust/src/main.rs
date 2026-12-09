@@ -3,6 +3,7 @@
 mod analysis;
 mod audio_converter;
 mod charts;
+mod control;
 mod legacy;
 mod library;
 mod mpris;

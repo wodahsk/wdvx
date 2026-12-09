@@ -29,6 +29,26 @@ impl Format {
     }
 }
 
+/// FFmpeg next to the executable (portable packages bundle it under
+/// `ffmpeg/bin/` on Windows) or, failing that, one found on PATH.
+fn ffmpeg_path() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for candidate in [
+                dir.join("ffmpeg/bin/ffmpeg.exe"),
+                dir.join("ffmpeg/bin/ffmpeg"),
+                dir.join("ffmpeg.exe"),
+                dir.join("ffmpeg"),
+            ] {
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    PathBuf::from("ffmpeg")
+}
+
 fn run(source: &Path, target: &Path, format: Format) -> Result<()> {
     let codec = match format {
         Format::Mp3 => ["-c:a", "libmp3lame", "-q:a", "2"],
@@ -36,7 +56,7 @@ fn run(source: &Path, target: &Path, format: Format) -> Result<()> {
         Format::Flac => ["-c:a", "flac", "-f", "flac"],
         Format::M4a => ["-c:a", "aac", "-b:a", "256k"],
     };
-    let result = Command::new("ffmpeg")
+    let result = Command::new(ffmpeg_path())
         .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
         .arg(source.canonicalize()?)
         .args(["-map", "0:a:0"])

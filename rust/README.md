@@ -40,6 +40,14 @@ The Rust index is `~/.local/share/wdvx-rust/library.json` (or `$XDG_DATA_HOME/wd
 
 This port uses a new interface. See **Status** above for the current feature gaps compared with the Java build.
 
+## Windows
+
+Extract `wdvx-rust-windows-x64.zip` and run `wdvx-rust.exe` from the extracted folder. The package bundles a static `ffmpeg.exe` (under `ffmpeg/bin/`) for the audio converter and formats without a native decoder, so no system FFmpeg install is needed. **The Windows build is currently tested only under Wine, not on a real Windows installation.** Data lives in `%LOCALAPPDATA%\wdvx-rust` (or `$WDVX_RUST_DATA_DIR`).
+
+Desktop media-session sharing (MPRIS) is not wired up on Windows yet: the Settings toggle will report that it is unavailable on this platform, and external scrobblers should read playback from the Java build's Windows media session instead. Everything else (library, playback, converter, import) works the same.
+
+To cross-build from Linux, install `cargo-xwin` and run `cargo xwin build --release --target x86_64-pc-windows-gnu`; on Windows, a plain `cargo build --release` with a recent stable toolchain works.
+
 ## Build from source
 
 Use a recent stable Rust toolchain. On Debian, install `build-essential`, `pkg-config`, and the development libraries for ALSA, Wayland, X11, EGL/GL, GTK 3, and D-Bus (`libasound2-dev`, `libwayland-dev`, `libxkbcommon-dev`, `libegl-dev`, `libglvnd-dev`, `libglx-dev`, `libx11-dev`, `libxext-dev`, `libgtk-3-dev`, `libglib2.0-dev`, `libcairo2-dev`, `libpango1.0-dev`, `libharfbuzz-dev`, `libfontconfig-dev`, `libfreetype-dev`, `libgdk-pixbuf-2.0-dev`, `libatk1.0-dev`, `libdbus-1-dev`). At runtime, `pipewire-alsa` is recommended so the ALSA default output goes through PipeWire; the portable packages also ship a scoped `asoundrc-wdvx` next to the binary, which the app loads automatically to route its default ALSA output to PipeWire.

@@ -1,5 +1,7 @@
 //! Opt-in media controls and playback sharing with the Linux desktop.
 
+#[cfg(target_os = "linux")]
+mod imp {
 use crate::library::Track;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use souvlaki::{
@@ -71,4 +73,31 @@ impl Session {
     pub fn volume(&mut self, volume: f32) {
         let _ = self.controls.set_volume(f64::from(volume));
     }
+}
+}
+
+#[cfg(target_os = "linux")]
+pub use imp::Session;
+
+/// Non-Linux stub: desktop media-session sharing (MPRIS on Linux,
+/// SMTC on Windows) is not wired up yet, so opening a session fails
+/// gracefully and playback itself is unaffected.
+#[cfg(not(target_os = "linux"))]
+pub struct Session;
+
+#[cfg(not(target_os = "linux"))]
+impl Session {
+    pub fn open(_context: eframe::egui::Context) -> Result<Self, String> {
+        Err("Desktop media session sharing is not available on this platform yet".into())
+    }
+
+    pub fn event(&self) -> Option<souvlaki::MediaControlEvent> {
+        None
+    }
+
+    pub fn track(&mut self, _track: Option<&crate::library::Track>, _duration: Option<std::time::Duration>) {}
+
+    pub fn status(&mut self, _status: Option<bool>, _position: std::time::Duration) {}
+
+    pub fn volume(&mut self, _volume: f32) {}
 }
