@@ -223,7 +223,7 @@ pub fn scan_paths(inputs: &[PathBuf], artwork_dir: &Path) -> Vec<(PathBuf, Track
     let mut seen = HashSet::new();
     let mut paths = Vec::new();
     for input in inputs {
-        for entry in WalkDir::new(input).follow_root_links(true).filter_map(std::result::Result::ok) {
+        for entry in WalkDir::new(input).follow_root_links(true).into_iter().filter_map(std::result::Result::ok) {
             let path = entry.path();
             if !is_audio_path(path) {
                 continue;
