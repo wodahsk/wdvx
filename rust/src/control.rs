@@ -14,10 +14,17 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::net::UnixListener;
 
+pub struct ControlState {
+    pub shuffle: bool,
+    pub repeat: &'static str,
+    pub current_path: Option<String>,
+    pub next_path: Option<String>,
+}
+
 pub enum ControlRequest {
     Command {
         action: String,
-        respond: Sender<(bool, &'static str)>,
+        respond: Sender<ControlState>,
     },
 }
 
@@ -61,13 +68,11 @@ pub fn serve(dir: &Path) -> Option<Receiver<ControlRequest>> {
                 {
                     return;
                 }
-                if let Ok((shuffle, repeat)) =
-                    respond_recv.recv_timeout(Duration::from_secs(3))
-                {
+                if let Ok(state) = respond_recv.recv_timeout(Duration::from_secs(3)) {
                     let _ = writeln!(
                         writer,
                         "{}",
-                        serde_json::json!({"shuffle": shuffle, "repeat": repeat})
+                        serde_json::json!({"shuffle": state.shuffle, "repeat": state.repeat, "current_path": state.current_path, "next_path": state.next_path})
                     );
                 }
             });
@@ -88,13 +93,18 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let receive = serve(&dir).expect("serve");
         let mut client = UnixStream::connect(dir.join("control.sock")).unwrap();
-        client
-            .write_all(b"{\"action\":\"state\"}\n")
-            .unwrap();
+        client.write_all(b"{\"action\":\"state\"}\n").unwrap();
         let request = receive.recv_timeout(Duration::from_secs(3)).unwrap();
         let ControlRequest::Command { action, respond } = request;
         assert_eq!(action, "state");
-        respond.send((true, "All")).unwrap();
+        respond
+            .send(ControlState {
+                shuffle: true,
+                repeat: "All",
+                current_path: None,
+                next_path: None,
+            })
+            .unwrap();
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).unwrap();
         assert!(line.contains("\"shuffle\":true"), "line={line}");

@@ -108,6 +108,7 @@ pub struct Collection {
 #[serde(default)]
 pub struct Library {
     pub folders: BTreeSet<PathBuf>,
+    pub files: BTreeSet<PathBuf>,
     pub tracks: BTreeMap<PathBuf, Track>,
     pub playlists: Vec<Collection>,
     pub custom_albums: Vec<Collection>,
@@ -125,12 +126,14 @@ pub struct Library {
     pub automix_enabled: bool,
     pub legacy_imported: bool,
     pub playback: crate::playback::Queue,
+    pub offline: crate::preferences::Offline,
 }
 
 impl Default for Library {
     fn default() -> Self {
         Self {
             folders: Default::default(),
+            files: Default::default(),
             tracks: Default::default(),
             playlists: Vec::new(),
             custom_albums: Vec::new(),
@@ -141,13 +144,14 @@ impl Default for Library {
             totals: Default::default(),
             days: Default::default(),
             volume: 1.0,
-            dark: true,
+            dark: !cfg!(feature = "complete"),
             share_playback: false,
             crossfade_enabled: false,
             crossfade_duration_ms: 5_000,
             automix_enabled: false,
             legacy_imported: false,
             playback: Default::default(),
+            offline: Default::default(),
         }
     }
 }
@@ -156,7 +160,13 @@ impl Library {
     pub fn load(dir: &Path) -> Result<Self> {
         let path = dir.join("library.json");
         match File::open(path) {
-            Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
+            Ok(file) => {
+                let mut library: Self = serde_json::from_reader(BufReader::new(file))?;
+                library.offline.normalize();
+                library.volume = library.volume.clamp(0.0, 1.0);
+                library.crossfade_duration_ms = library.crossfade_duration_ms.clamp(1000, 12_000);
+                Ok(library)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.into()),
         }
@@ -172,6 +182,7 @@ impl Library {
         }
         temp.as_file().sync_all()?;
         temp.persist(dir.join("library.json"))?;
+        #[cfg(unix)]
         File::open(dir)?.sync_all()?;
         Ok(())
     }
@@ -183,9 +194,20 @@ impl Library {
                 track.downloaded = old.downloaded;
                 track.position = old.position;
                 track.artwork = track.artwork.or_else(|| old.artwork.clone());
+                track.lyrics = track.lyrics.or_else(|| old.lyrics.clone());
             }
             self.tracks.insert(path, track);
         }
+    }
+
+    pub fn remove_folder(&mut self, folder: &Path) {
+        self.folders.remove(folder);
+        self.tracks.retain(|path, track| {
+            !path.starts_with(folder)
+                || track.downloaded
+                || self.files.contains(path)
+                || self.folders.iter().any(|root| path.starts_with(root))
+        });
     }
 
     pub fn album_tracks(&self, key: &AlbumKey) -> Vec<PathBuf> {
@@ -227,7 +249,11 @@ pub fn scan_paths(inputs: &[PathBuf], artwork_dir: &Path) -> Vec<(PathBuf, Track
     let mut seen = HashSet::new();
     let mut paths = Vec::new();
     for input in inputs {
-        for entry in WalkDir::new(input).follow_root_links(true).into_iter().filter_map(std::result::Result::ok) {
+        for entry in WalkDir::new(input)
+            .follow_root_links(true)
+            .into_iter()
+            .filter_map(std::result::Result::ok)
+        {
             let path = entry.path();
             if !is_audio_path(path) {
                 continue;
@@ -362,6 +388,26 @@ pub fn artwork_limits() -> image::Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_folder_keeps_explicit_files_and_other_registered_folders() {
+        let mut library = Library::default();
+        let folder = Path::new("music");
+        let nested = folder.join("live");
+        let shared = nested.join("keep.flac");
+        let explicit = folder.join("picked.flac");
+        let removed = folder.join("album.flac");
+        library.folders.extend([folder.to_owned(), nested]);
+        library.files.insert(explicit.clone());
+        library.tracks.extend(
+            [shared.clone(), explicit.clone(), removed.clone()]
+                .map(|path| (path, Track::default())),
+        );
+        library.remove_folder(folder);
+        assert!(library.tracks.contains_key(&explicit));
+        assert!(library.tracks.contains_key(&shared));
+        assert!(!library.tracks.contains_key(&removed));
+    }
 
     #[test]
     fn keeps_track_order_and_listening_across_restart_and_rescan() -> Result<()> {

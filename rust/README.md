@@ -1,63 +1,60 @@
-# wdvx for Linux in Rust
+# wdvx desktop guide
 
-This is a separate Rust port of the local desktop player in [wdvx v0.4.2](https://github.com/wodahsk/wdvx/releases/tag/v0.4.2). It runs without Java: the release is a single native binary (about 24 MB on ARM64) instead of a bundled JRE plus application JAR, which makes it a lighter alternative for Linux laptops and single-board computers such as the Raspberry Pi 4.
+wdvx is a Rust music player for local files. It needs no account, network connection, or Java runtime.
 
-## Status: incomplete, but more optimized
+| | Complete | Lite |
+| --- | --- | --- |
+| Local library, search, albums, playlists, lyrics, History, and Charts | Yes | Yes |
+| Priority queue, gapless playback, crossfade, and AutoMix | Yes | Yes |
+| Local media controls and audio conversion | Yes | Yes |
+| Classic sidebar, glass mini player, and artwork-driven expanded player | Yes | No |
+| Ten-band equalizer, sleep timer, appearance settings, and player editor | Yes | No |
+| Player preset import/export and Windows file associations | Yes | No |
 
-**This Rust port is incomplete.** It is an alternative, work-in-progress implementation, not a full replacement for the Java build yet. It is, however, more optimized for low-power Linux machines: one native binary with no JVM to install or start, built and tested on a Raspberry Pi 4 where the Java package needs heavy software rendering.
+Choose **Complete** for the classic wdvx interface. **Lite** keeps the simpler interface and skips glass rendering, the equalizer, and the editor. Both editions use the same library format.
 
-Still missing or simplified compared with the Java build:
+## Install
 
-- Equalizer, custom player editor, network shares, and modules.
-- Direct Last.fm login (share playback via MPRIS and let Pano Scrobbler handle Last.fm instead).
-- AutoMix is a lighter implementation than the Java smart renderer: analysis-based equal-power transitions without tempo stretching (WSOLA), bass swap, or filter sweeps, degrading to a plain crossfade when analysis is unavailable.
-- The interface is new and still evolving; expect rough edges.
+Get a portable archive from [GitHub Releases](https://github.com/wodahsk/wdvx/releases/latest). Choose the regular `wdvx-…` package for Complete or `wdvx-lite-…` for Lite.
 
-For the complete feature set, use the Java desktop build (wdvx v0.4.2). Use this Rust port if you want the lighter native build or want to help develop the port.
+- **Windows 10/11 x64:** Extract the ZIP and run `wdvx.exe` or `wdvx-lite.exe`. Complete includes an offline FFmpeg build for the converter and formats without a native decoder. With Lite, put your own `ffmpeg.exe` next to the app or on `PATH`.
+- **Linux x64 / ARM64:** Extract the `.tar.gz` and run `./wdvx/wdvx` or `./wdvx-lite/wdvx-lite`. Use a 64-bit graphical desktop with OpenGL and ALSA. On PipeWire systems, install the ALSA PipeWire plugin (`pipewire-alsa` on Debian/Raspberry Pi OS). The system FFmpeg is needed for conversion and formats such as Opus.
+- The Linux file chooser uses the desktop portal or Zenity. **Settings → Storage → Add path** works without a chooser. On Raspberry Pi OS, you can use XWayland if Wayland window creation fails: `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./wdvx/wdvx`.
 
-## Run on Linux ARM64
+## Library
 
-Extract `wdvx-rust-linux-arm64.tar.gz` and run `./wdvx-rust/wdvx-rust` from the extraction folder. The binary was built against Debian 12 ARM64's libraries. Use a 64-bit OS and a graphical desktop with OpenGL, ALSA and its system-default output. On PipeWire systems, `pipewire-alsa` provides the ALSA default route. The native chooser uses the desktop portal or Zenity; **Settings → Music folders → Add path** also works without a chooser.
+Add a folder from **Local Music**, drop audio files into the window, or open the executable with file paths. After adding files to a registered folder, use **Rescan**. Removing a folder from the library leaves its files on disk.
 
-If a Wayland driver cannot open the window, try XWayland from a desktop that provides it:
+Open **Albums** for albums built from file tags, or create your own with **New album**. The playlist and album menus can append an entire selection to a playlist or to the queue. Manually queued tracks come before the rest of the current album or playlist. Playlist covers use up to four distinct track covers unless you choose a custom image.
 
-```sh
-env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./wdvx-rust/wdvx-rust
-```
+**History** shows the most recent play time for each track. **Charts** shows minutes, plays, and counts of songs, artists, and albums, with calendar-week (Monday start), month, year, and all-time views.
 
-Install `ffmpeg` to use the audio converter and play formats the native decoder does not support, such as Opus.
+## Playback and customization
 
-## Library and playback
+- Click the track title in Complete's floating player to expand it. The player controls open the queue and lyrics. Lyrics come from embedded tags or `.lrc` and `.txt` files beside the audio file.
+- Use **Settings → Playback** for crossfade, adaptive AutoMix, the equalizer, and the sleep timer. Use **Settings → Lyrics** for text size and timing offset.
+- **Settings → Appearance** controls theme, accent, colors, fonts, sidebar size, and glass. Glass needs OpenGL 3; a tinted surface is used on older drivers. Under **Player**, reorder or hide sections, choose a wide or stacked layout, place stickers, replace media-control icons, or import/export a `.convxpreset`.
+- **Settings → Desktop** can share playback with the system (MPRIS on Linux and SMTC on Windows). External scrobblers are separate applications. On Windows, you can also register wdvx as a candidate for the default audio player.
+- **Settings → Audio Converter** converts files to MP3, WAV, FLAC, or M4A. It leaves the source in place and avoids overwriting output files.
 
-- Add folders or files, drop audio files into the window, or pass audio paths on the command line. Search by title, artist or album.
-- Right-click a song, album or playlist for **Add to Queue** or choose it on the album or playlist page. Manual additions play before the rest of the active album or playlist.
-- The app supports favourites, custom albums, playlist covers, listening history, and weekly, monthly, yearly and all-time Charts. Open **Lyrics** for embedded lyrics or nearby `.lrc` / `.txt` files.
-- Enable **Share playback with the desktop** in Settings for MPRIS controls and external scrobblers, such as Pano Scrobbler.
+## Move a library from v0.4.2
 
-Close v0.4.2 before using **Settings → Import wdvx 0.4.2**. The default source is `~/.local/share/convx` (or `$XDG_DATA_HOME/convx`). Import copies local library records, playlists, favourites, history and Charts to the Rust index. Entries that only referenced an online stream have no playable local file. Media stays in its existing location, so old paths must be accessible on this machine.
+Close the Java app and use **Settings → Storage → Import wdvx 0.4.2**. The source is usually `~/.local/share/convx` on Linux or `%APPDATA%\Convx` on Windows. Import reads the original profile and retains music paths, playlists, custom albums, favourites, History, and Charts. An empty Rust profile also imports playback and appearance settings. Entries with no local file are skipped; no audio is downloaded.
 
-The Rust index is `~/.local/share/wdvx-rust/library.json` (or `$XDG_DATA_HOME/wdvx-rust/library.json`). `WDVX_RUST_DATA_DIR` overrides the Rust data folder. Import does not write to the old profile.
+Back up `library.json` along with `artwork`, `player-assets`, and `fonts` if present. Data lives at `$XDG_DATA_HOME/wdvx-rust` (default `~/.local/share/wdvx-rust`) or `%LOCALAPPDATA%\wdvx-rust`. Set `WDVX_RUST_DATA_DIR` to use a separate folder. Close one edition before opening the other with the same profile.
 
-This port uses a new interface. See **Status** above for the current feature gaps compared with the Java build.
+## Build
 
-## Windows
-
-Extract `wdvx-rust-windows-x64.zip` and run `wdvx-rust.exe` from the extracted folder. The package bundles a static `ffmpeg.exe` (under `ffmpeg/bin/`) for the audio converter and formats without a native decoder, so no system FFmpeg install is needed. **The Windows build is currently tested only under Wine, not on a real Windows installation.** Data lives in `%LOCALAPPDATA%\wdvx-rust` (or `$WDVX_RUST_DATA_DIR`).
-
-Desktop media-session sharing (MPRIS) is not wired up on Windows yet: the Settings toggle will report that it is unavailable on this platform, and external scrobblers should read playback from the Java build's Windows media session instead. Everything else (library, playback, converter, import) works the same.
-
-To cross-build from Linux, install `cargo-xwin` and run `cargo xwin build --release --target x86_64-pc-windows-gnu`; on Windows, a plain `cargo build --release` with a recent stable toolchain works.
-
-## Build from source
-
-Use a recent stable Rust toolchain. On Debian, install `build-essential`, `pkg-config`, and the development libraries for ALSA, Wayland, X11, EGL/GL, GTK 3, and D-Bus (`libasound2-dev`, `libwayland-dev`, `libxkbcommon-dev`, `libegl-dev`, `libglvnd-dev`, `libglx-dev`, `libx11-dev`, `libxext-dev`, `libgtk-3-dev`, `libglib2.0-dev`, `libcairo2-dev`, `libpango1.0-dev`, `libharfbuzz-dev`, `libfontconfig-dev`, `libfreetype-dev`, `libgdk-pixbuf-2.0-dev`, `libatk1.0-dev`, `libdbus-1-dev`). At runtime, `pipewire-alsa` is recommended so the ALSA default output goes through PipeWire; the portable packages also ship a scoped `asoundrc-wdvx` next to the binary, which the app loads automatically to route its default ALSA output to PipeWire.
+Use a recent stable Rust toolchain. On Debian, install `build-essential`, `pkg-config`, and `libasound2-dev`.
 
 ```sh
 cargo test --locked
 cargo build --release --locked
-./target/release/wdvx-rust
+cargo build --release --locked --no-default-features  # Lite
 ```
 
-Run the same commands on the ARM64 machine for a native build. For a cross-build, install the `aarch64-unknown-linux-gnu` Rust target and configure an ARM64 linker and ARM64 ALSA development libraries.
+The executable is `target/release/wdvx-rust` (or `wdvx-rust.exe` on Windows). The Linux release binaries are linked against a Debian 12 sysroot. A cross-build requires the matching Rust target, linker, and system libraries.
 
-License: GPL-3.0. See `LICENSE` and `NOTICE`.
+The [Rust packages workflow](https://github.com/wodahsk/wdvx/actions/workflows/rust-packages.yml) builds all six portable archives. Windows Complete includes FFmpeg and LAME notices, source archives, and the build script in its `ffmpeg` directory.
+
+See [LICENSE](LICENSE) and [NOTICE](NOTICE) for licensing and credits.

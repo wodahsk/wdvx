@@ -32,17 +32,17 @@ impl Format {
 /// FFmpeg next to the executable (portable packages bundle it under
 /// `ffmpeg/bin/` on Windows) or, failing that, one found on PATH.
 fn ffmpeg_path() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [
-                dir.join("ffmpeg/bin/ffmpeg.exe"),
-                dir.join("ffmpeg/bin/ffmpeg"),
-                dir.join("ffmpeg.exe"),
-                dir.join("ffmpeg"),
-            ] {
-                if candidate.is_file() {
-                    return candidate;
-                }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for candidate in [
+            dir.join("ffmpeg/bin/ffmpeg.exe"),
+            dir.join("ffmpeg/bin/ffmpeg"),
+            dir.join("ffmpeg.exe"),
+            dir.join("ffmpeg"),
+        ] {
+            if candidate.is_file() {
+                return candidate;
             }
         }
     }
@@ -56,8 +56,23 @@ fn run(source: &Path, target: &Path, format: Format) -> Result<()> {
         Format::Flac => ["-c:a", "flac", "-f", "flac"],
         Format::M4a => ["-c:a", "aac", "-b:a", "256k"],
     };
-    let result = Command::new(ffmpeg_path())
-        .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
+    let mut command = Command::new(ffmpeg_path());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let result = command
+        .args([
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+        ])
         .arg(source.canonicalize()?)
         .args(["-map", "0:a:0"])
         .args(codec)

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea. For open-ended questions, use [Discussions](https://github.com/cosmictaserdev-creator/Convx/discussions) instead.
+        Describe an improvement to the offline wdvx desktop app.
 
   - type: checkboxes
     id: checklist
@@ -28,8 +28,8 @@ body:
         - Search
         - Settings
         - Look and animations
-        - Accounts and integrations
-        - Listen Together
+        - Desktop integration
+        - Migration from v0.4.2
         - Other
     validations:
       required: true

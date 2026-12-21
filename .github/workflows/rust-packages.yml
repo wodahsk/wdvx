@@ -1,0 +1,63 @@
+name: Rust packages
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { platform: windows-x64, runner: ubuntu-latest, target: x86_64-pc-windows-gnu }
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git libasound2-dev pkg-config python3 xz-utils
+          if [[ "$RUNNER_TARGET" == *windows* ]]; then
+            apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          fi
+        env:
+          RUNNER_TARGET: ${{ matrix.target }}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build Complete and Lite archives
+        working-directory: rust
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          ffmpeg=()
+          extension=
+          if [[ "$PLATFORM" == windows-x64 ]]; then
+            JOBS="$(nproc)" bash tools/build-windows-ffmpeg.sh "$RUNNER_TEMP/ffmpeg-build" "$RUNNER_TEMP/ffmpeg"
+            ffmpeg=(--ffmpeg "$RUNNER_TEMP/ffmpeg")
+            extension=.exe
+          else
+            cargo test --locked --target "$TARGET"
+            cargo test --locked --target "$TARGET" --no-default-features
+          fi
+          cargo build --release --locked --target "$TARGET"
+          python3 tools/package.py "$PLATFORM" wdvx "target/$TARGET/release/wdvx-rust$extension" dist "${ffmpeg[@]}"
+          cargo build --release --locked --target "$TARGET" --no-default-features
+          python3 tools/package.py "$PLATFORM" wdvx-lite "target/$TARGET/release/wdvx-rust$extension" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wdvx-${{ matrix.platform }}
+          path: rust/dist/*
+          compression-level: 0
+          if-no-files-found: error

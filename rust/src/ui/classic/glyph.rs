@@ -1,0 +1,22 @@
+// Codepoints from lucide-static 1.94.0 (see assets/LUCIDE-LICENSE.txt).
+pub const ALBUM: &str = "\u{e03b}";
+pub const CHARTS: &str = "\u{e06a}";
+pub const COLLAPSE: &str = "\u{e06d}";
+pub const DOWNLOAD: &str = "\u{e078}";
+pub const FOLDER: &str = "\u{e0d7}";
+pub const HISTORY: &str = "\u{e1f5}";
+pub const PLAYLIST: &str = "\u{e2e0}";
+pub const ADD_TO_PLAYLIST: &str = "\u{e23f}";
+pub const QUEUE: &str = "\u{e106}";
+pub const MAXIMIZE: &str = "\u{e113}";
+pub const LYRICS: &str = "\u{e572}";
+pub const ARTIST: &str = "\u{e118}";
+pub const SONG: &str = "\u{e122}";
+pub const REPEAT_ONE: &str = "\u{e1fd}";
+pub const REPEAT: &str = "\u{e146}";
+pub const SEARCH: &str = "\u{e151}";
+pub const SETTINGS: &str = "\u{e154}";
+pub const SHUFFLE: &str = "\u{e15e}";
+pub const FAVORITE: &str = "\u{e176}";
+pub const VOLUME: &str = "\u{e1ab}";
+pub const MUTE: &str = "\u{e1ac}";

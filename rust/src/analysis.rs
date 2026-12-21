@@ -79,9 +79,8 @@ pub fn analyze_frames(frames: &[f32], hop_seconds: f64) -> Option<TrackAnalysis>
     let last = frames.iter().rposition(|&r| r >= threshold)?;
     let audible_start = first as f64 * hop_seconds;
     let content_end = (last + 1) as f64 * hop_seconds;
-    let energy_rms = (frames.iter().map(|r| f64::from(*r).powi(2)).sum::<f64>()
-        / frames.len() as f64)
-        .sqrt();
+    let energy_rms =
+        (frames.iter().map(|r| f64::from(*r).powi(2)).sum::<f64>() / frames.len() as f64).sqrt();
     let outro_from = ((content_end - 10.0).max(0.0) / hop_seconds) as usize;
     let outro_frames = &frames[outro_from.min(frames.len())..=last.min(frames.len() - 1)];
     let outro_level_ratio = if outro_frames.is_empty() {
@@ -156,7 +155,10 @@ fn estimate_tempo(frames: &[f32], hop_seconds: f64, first: usize) -> (f64, f64, 
         let corr = if den > 0.0 { num / den } else { 0.0 };
         best.push((bpm, corr));
     }
-    let Some(&(_, best_corr)) = best.iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)) else {
+    let Some(&(_, best_corr)) = best
+        .iter()
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    else {
         return (0.0, 0.0, 0.0);
     };
     if best_corr <= 0.0 {
@@ -174,7 +176,11 @@ fn estimate_tempo(frames: &[f32], hop_seconds: f64, first: usize) -> (f64, f64, 
         .unwrap_or(0.0);
     let confidence = best_corr.clamp(0.0, 1.0);
     // Phase: offset within one beat that maximizes onset sum on the grid.
-    let bpm = if bpm > 0.0 { bpm } else { return (0.0, 0.0, 0.0) };
+    let bpm = if bpm > 0.0 {
+        bpm
+    } else {
+        return (0.0, 0.0, 0.0);
+    };
     let beat_frames = ((60.0 / bpm) / hop_seconds).round().max(1.0) as usize;
     let mut best_offset = 0usize;
     let mut best_sum = f64::NEG_INFINITY;
@@ -193,14 +199,14 @@ fn estimate_tempo(frames: &[f32], hop_seconds: f64, first: usize) -> (f64, f64, 
 }
 
 /// Analyze decoded mono samples (used by tests). `sample_rate` in Hz.
-pub fn analyze_samples(samples: &[f32], sample_rate: u32) -> Option<TrackAnalysis> {
+#[cfg(test)]
+fn analyze_samples(samples: &[f32], sample_rate: u32) -> Option<TrackAnalysis> {
     if sample_rate == 0 {
         return None;
     }
     let mut frames = Vec::new();
     for chunk in samples.chunks(FRAME_SAMPLES) {
-        let rms = (chunk.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>()
-            / chunk.len() as f64)
+        let rms = (chunk.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / chunk.len() as f64)
             .sqrt() as f32;
         frames.push(rms);
     }

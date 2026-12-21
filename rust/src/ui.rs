@@ -14,6 +14,8 @@ use eframe::egui::{
     TextureHandle, Ui, Vec2,
 };
 use souvlaki::{MediaControlEvent, SeekDirection};
+#[cfg(feature = "complete")]
+mod classic;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
@@ -27,6 +29,12 @@ use std::{
 enum Page {
     #[default]
     Songs,
+    #[cfg(feature = "complete")]
+    Search,
+    #[cfg(feature = "complete")]
+    AllSongs,
+    #[cfg(feature = "complete")]
+    Folder(PathBuf),
     Recent,
     Albums,
     Album(AlbumKey),
@@ -73,6 +81,7 @@ enum Dialog {
 enum Job {
     Scan {
         folders: Vec<PathBuf>,
+        explicit: Vec<PathBuf>,
         tracks: Vec<(PathBuf, Track)>,
         play: bool,
     },
@@ -80,6 +89,18 @@ enum Job {
     Cover(Page, PathBuf),
     Converted(usize),
     Analyzed(PathBuf, Option<TrackAnalysis>),
+    #[cfg(feature = "complete")]
+    Preset(Box<crate::preferences::preset::Desktop>),
+    #[cfg(feature = "complete")]
+    PlayerAsset(classic::AssetKind, String),
+    #[cfg(feature = "complete")]
+    Font(String),
+    #[cfg(feature = "complete")]
+    Notice(String),
+    #[cfg(feature = "complete")]
+    ConverterFiles(Vec<PathBuf>),
+    #[cfg(feature = "complete")]
+    ConverterFolder(PathBuf),
     Cancelled,
 }
 
@@ -123,10 +144,15 @@ pub struct App {
     last_sample: Instant,
     listening_to: Option<PathBuf>,
     session: Option<Session>,
+    window: Option<isize>,
     analyzing: HashSet<PathBuf>,
     last_publish: Instant,
     last_pos: Duration,
+    sleep_until: Option<Instant>,
+    sleep_at_end: bool,
     control: Option<std::sync::mpsc::Receiver<crate::control::ControlRequest>>,
+    #[cfg(feature = "complete")]
+    classic: classic::State,
 }
 
 impl App {
@@ -141,6 +167,19 @@ impl App {
         };
         let queue = std::mem::take(&mut library.playback);
         let control = crate::control::serve(&dir);
+        #[cfg(windows)]
+        let window = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            context
+                .window_handle()
+                .ok()
+                .and_then(|handle| match handle.as_raw() {
+                    RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                    _ => None,
+                })
+        };
+        #[cfg(not(windows))]
+        let window = None;
         let mut app = Self {
             library,
             dir,
@@ -174,12 +213,21 @@ impl App {
             last_sample: Instant::now(),
             listening_to: None,
             session: None,
+            window,
             analyzing: HashSet::new(),
             last_publish: Instant::now(),
             last_pos: Duration::ZERO,
+            sleep_until: None,
+            sleep_at_end: false,
             control,
+            #[cfg(feature = "complete")]
+            classic: classic::State::default(),
         };
+        #[cfg(feature = "complete")]
+        app.player.set_equalizer(&app.library.offline.equalizer);
         app.theme();
+        #[cfg(feature = "complete")]
+        app.set_font();
         app.share_playback();
         if !files.is_empty() {
             app.scan(files, true);
@@ -187,6 +235,7 @@ impl App {
         app
     }
 
+    #[cfg(not(feature = "complete"))]
     fn theme(&self) {
         let mut visuals = if self.library.dark {
             egui::Visuals::dark()
@@ -226,6 +275,8 @@ impl App {
 
     fn go(&mut self, page: Page) {
         if page != self.page {
+            #[cfg(feature = "complete")]
+            self.clear_forward();
             self.back.push(std::mem::replace(&mut self.page, page));
             self.filter.clear();
         }
@@ -311,11 +362,13 @@ impl App {
             Ok(Job::Cancelled) => {}
             Ok(Job::Scan {
                 folders,
+                explicit,
                 tracks,
                 play,
             }) => {
                 let files: Vec<_> = tracks.iter().map(|(path, _)| path.clone()).collect();
                 self.library.folders.extend(folders);
+                self.library.files.extend(explicit);
                 self.library.scan(tracks);
                 self.message = format!("{} audio files indexed.", files.len());
                 self.changed();
@@ -333,6 +386,39 @@ impl App {
                 }
             }
             Ok(Job::Converted(count)) => self.message = format!("Converted {count} files."),
+            #[cfg(feature = "complete")]
+            Ok(Job::Notice(message)) => self.message = message,
+            #[cfg(feature = "complete")]
+            Ok(Job::Preset(preset)) => {
+                self.library.offline.appearance = preset.appearance;
+                self.library.offline.player = preset.player;
+                self.library.dark = preset.dark_theme;
+                self.library.offline.lyrics_font_size = preset.lyrics_font_size;
+                self.library.offline.normalize();
+                self.theme();
+                self.set_font();
+                self.dirty = true;
+                self.save();
+            }
+            #[cfg(feature = "complete")]
+            Ok(Job::Font(name)) => {
+                self.library.offline.appearance.custom_font_file = Some(name);
+                self.set_font();
+                self.dirty = true;
+                self.save();
+            }
+            #[cfg(feature = "complete")]
+            Ok(Job::PlayerAsset(kind, name)) => self.add_player_asset(kind, name),
+            #[cfg(feature = "complete")]
+            Ok(Job::ConverterFiles(paths)) => {
+                self.convert_paths = paths
+                    .iter()
+                    .map(|path| path.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            #[cfg(feature = "complete")]
+            Ok(Job::ConverterFolder(path)) => self.output_path = path.display().to_string(),
             Ok(Job::Analyzed(path, analysis)) => {
                 self.analyzing.remove(&path);
                 if let Some(analysis) = analysis {
@@ -351,7 +437,28 @@ impl App {
             return;
         }
         let old = imported.library;
+        let new_profile = self.library.tracks.is_empty() && self.library.playlists.is_empty();
+        if new_profile {
+            self.library.offline = old.offline.clone();
+            self.library.crossfade_enabled = old.crossfade_enabled;
+            self.library.crossfade_duration_ms = old.crossfade_duration_ms;
+            self.library.automix_enabled = old.automix_enabled;
+            self.library.dark = old.dark;
+            self.library.volume = old.volume;
+            self.library.share_playback = old.share_playback;
+            if self.queue.current.is_none() && self.queue.manual.is_empty() {
+                self.queue = old.playback.clone();
+            }
+            #[cfg(feature = "complete")]
+            {
+                self.player.set_equalizer(&self.library.offline.equalizer);
+                self.set_font();
+            }
+            self.theme();
+            self.share_playback();
+        }
         self.library.folders.extend(old.folders);
+        self.library.files.extend(old.files);
         for (path, track) in old.tracks {
             self.library.tracks.entry(path).or_insert(track);
         }
@@ -419,6 +526,16 @@ impl App {
     fn title(&self, page: &Page) -> String {
         match page {
             Page::Songs => "Local Music".into(),
+            #[cfg(feature = "complete")]
+            Page::Search => "Search".into(),
+            #[cfg(feature = "complete")]
+            Page::AllSongs => "Songs".into(),
+            #[cfg(feature = "complete")]
+            Page::Folder(path) => path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into(),
             Page::Recent => "Recently Added".into(),
             Page::Albums => "Albums".into(),
             Page::Artists => "Artists".into(),
@@ -447,7 +564,13 @@ impl App {
             Page::Album(key) => self.library.album_tracks(key),
             Page::CustomAlbum(_) | Page::Playlist(_) => self
                 .collection(page)
-                .map(|list| list.tracks.clone())
+                .map(|list| {
+                    list.tracks
+                        .iter()
+                        .filter(|path| self.library.tracks.contains_key(*path))
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default(),
             Page::History => {
                 let mut history: Vec<_> = self.library.history.iter().collect();
@@ -462,6 +585,8 @@ impl App {
                     .filter(|(path, track)| match page {
                         Page::Favorites => self.library.favorite_tracks.contains(*path),
                         Page::Downloads => track.downloaded,
+                        #[cfg(feature = "complete")]
+                        Page::Folder(folder) => path.starts_with(folder),
                         Page::Artist(name) => track.artists.iter().any(|artist| {
                             artist.eq_ignore_ascii_case(name)
                                 || artist.to_lowercase() == name.to_lowercase()
@@ -566,7 +691,7 @@ impl App {
         if !self.library.share_playback {
             self.session = None;
         } else {
-            match Session::open(self.context.clone()) {
+            match Session::open(self.context.clone(), self.window) {
                 Ok(session) => {
                     self.session = Some(session);
                     self.publish_playback(true);
@@ -624,8 +749,15 @@ impl App {
         if self.library.automix_enabled {
             self.ensure_analysis(path);
         }
-        if self.queue.position_ms != 0 {
-            self.seek(Duration::from_millis(self.queue.position_ms));
+        self.lyrics = local_lyrics(path);
+        if self.lyrics.is_empty()
+            && let Some(text) = self
+                .library
+                .tracks
+                .get(path)
+                .and_then(|track| track.lyrics.as_deref())
+        {
+            self.lyrics = parse_lyrics(text);
         }
         self.library.record(path, Local::now(), 1, 0);
         self.listening_to = Some(path.to_owned());
@@ -643,21 +775,12 @@ impl App {
         &mut self,
         path: &Path,
         position_ms: u64,
-        fade: Option<(Duration, Duration)>,
+        fade: Option<(Duration, Duration, f32)>,
     ) {
         self.queue.position_ms = position_ms;
         self.dirty = true;
         self.listening_to = None;
-        self.lyrics = local_lyrics(path);
-        if self.lyrics.is_empty()
-            && let Some(text) = self
-                .library
-                .tracks
-                .get(path)
-                .and_then(|track| track.lyrics.as_deref())
-        {
-            self.lyrics = parse_lyrics(text);
-        }
+        self.lyrics.clear();
         self.seek_preview = None;
         let duration = self
             .library
@@ -665,19 +788,26 @@ impl App {
             .get(path)
             .map_or(0, |track| track.duration_ms);
         let played = match fade {
-            Some((fade_duration, cue)) => self.player.play_crossfade(
+            Some((fade_duration, cue, rate)) => self.player.play_crossfade(
                 path,
                 self.library.volume,
                 duration,
                 fade_duration,
                 cue,
+                rate,
             ),
-            None => self.player.play(path, self.library.volume, duration),
+            None => self.player.play(
+                path,
+                self.library.volume,
+                duration,
+                Duration::from_millis(position_ms),
+            ),
         };
         match played {
             Ok(true) => self.started(path),
             Ok(false) => self.publish_playback(true),
             Err(error) => {
+                self.player.stop();
                 self.message = format!(
                     "Couldn't play {}: {error}",
                     path.file_name().unwrap_or_default().to_string_lossy()
@@ -711,7 +841,9 @@ impl App {
             self.library.crossfade_enabled,
             self.library.automix_enabled,
         );
-        if mode == TransitionMode::Off
+        if self.sleep_at_end
+            || mode == TransitionMode::Off
+            || !self.player.playing()
             || !self.player.loaded()
             || self.player.ended()
             || self.player.loading()
@@ -755,8 +887,7 @@ impl App {
                 next,
                 sequential,
             );
-            let preload =
-                duration - self.player.position().as_secs_f64() <= plan.fade + 10.0;
+            let preload = duration - self.player.position().as_secs_f64() <= plan.fade + 10.0;
             (plan, preload)
         };
         if preload {
@@ -773,6 +904,7 @@ impl App {
                 Some((
                     Duration::from_secs_f64(plan.fade),
                     Duration::from_secs_f64(plan.cue),
+                    plan.rate,
                 )),
             );
         }
@@ -842,8 +974,7 @@ impl App {
                     self.dirty = true;
                 }
                 "rescan" => {
-                    let folders: Vec<PathBuf> =
-                        self.library.folders.iter().cloned().collect();
+                    let folders: Vec<PathBuf> = self.library.folders.iter().cloned().collect();
                     if !folders.is_empty() {
                         self.scan(folders, false);
                     }
@@ -855,7 +986,19 @@ impl App {
                 Repeat::All => "All",
                 Repeat::One => "One",
             };
-            let _ = respond.send((self.queue.shuffle, repeat));
+            let _ = respond.send(crate::control::ControlState {
+                shuffle: self.queue.shuffle,
+                repeat,
+                current_path: self
+                    .queue
+                    .current
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned()),
+                next_path: self
+                    .queue
+                    .peek_next(true)
+                    .map(|p| p.to_string_lossy().into_owned()),
+            });
         }
         let dt = self.last_sample.elapsed().min(Duration::from_secs(1));
         self.account_listening();
@@ -868,6 +1011,7 @@ impl App {
             }
             Ok(false) => {}
             Err(error) => {
+                self.player.stop();
                 self.message = error.to_string();
                 self.publish_playback(false);
             }
@@ -883,34 +1027,41 @@ impl App {
         // Gapless (no crossfade): append the pre-decoded next track to
         // the current sink shortly before the end so it starts without
         // a pause; promote queue/metadata once it becomes audible.
-        if !self.library.crossfade_enabled && self.player.loaded() && !self.player.ended() {
+        if self
+            .sleep_until
+            .is_some_and(|deadline| deadline <= Instant::now())
+        {
+            self.sleep_until = None;
+            self.pause(true);
+        }
+        if !self.library.crossfade_enabled
+            && !self.sleep_at_end
+            && self.player.loaded()
+            && !self.player.ended()
+        {
             if let Some(queued) = self.player.queued_info() {
                 let queued_path = queued.path.clone();
-                let outgoing = queued.from;
                 let incoming = queued.into;
-                let pos = self.player.position();
-                if pos < self.last_pos || (!outgoing.is_zero() && pos >= outgoing) {
+                let expected = self.queue.peek_next(true);
+                if expected.as_ref() != Some(&queued_path) {
+                    let playing_wrong_track = queued.started();
+                    self.player.cancel_queued();
+                    if playing_wrong_track {
+                        self.player.stop();
+                        self.next(true);
+                    }
+                } else if queued.started() {
                     self.player.take_queued();
                     self.account_listening();
-                    if self.queue.current.as_ref() == Some(&queued_path) {
-                        self.queue.position_ms = pos.as_millis() as u64;
+                    if let Some(next) = self.queue.advance(true) {
+                        self.queue.position_ms = 0;
                         self.player.duration = Some(incoming);
-                        self.listening_to = Some(queued_path);
-                        self.dirty = true;
-                        self.publish_playback(true);
-                    } else if let Some(next) = self.queue.advance(false) {
-                        debug_assert_eq!(next, queued_path);
-                        self.queue.position_ms = pos.as_millis() as u64;
-                        self.player.duration = Some(incoming);
-                        self.listening_to = Some(queued_path);
-                        self.dirty = true;
-                        self.publish_playback(true);
+                        self.started(&next);
                     }
                 }
-            } else if let (Some(current_path), Some(next_path)) = (
-                self.queue.current.clone(),
-                self.queue.peek_next(true),
-            ) {
+            } else if let (Some(current_path), Some(next_path)) =
+                (self.queue.current.clone(), self.queue.peek_next(true))
+            {
                 let duration = self.player.duration.unwrap_or_else(|| {
                     self.library
                         .tracks
@@ -918,8 +1069,7 @@ impl App {
                         .map_or(Duration::ZERO, |t| Duration::from_millis(t.duration_ms))
                 });
                 if !duration.is_zero()
-                    && duration.saturating_sub(self.player.position())
-                        <= Duration::from_secs(10)
+                    && duration.saturating_sub(self.player.position()) <= Duration::from_secs(10)
                 {
                     self.player.ensure_preload(&next_path);
                     self.player.append_preloaded();
@@ -930,7 +1080,14 @@ impl App {
         self.maybe_start_crossfade();
         if self.player.ended() {
             self.player.stop();
-            self.next(true);
+            if std::mem::take(&mut self.sleep_at_end) {
+                self.queue.position_ms = 0;
+                self.listening_to = None;
+                self.publish_playback(false);
+                self.save();
+            } else {
+                self.next(true);
+            }
         }
         if self.saved_at.elapsed() >= Duration::from_secs(15) {
             self.save();
@@ -1117,6 +1274,7 @@ impl App {
         artwork_for(&self.library, &self.view.songs, 1)
     }
 
+    #[cfg(not(feature = "complete"))]
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.heading(RichText::new("wdvx").size(27.0).strong());
         ui.add_space(14.0);
@@ -1160,6 +1318,7 @@ impl App {
         });
     }
 
+    #[cfg(not(feature = "complete"))]
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
@@ -1196,7 +1355,10 @@ impl App {
                 self.browse_music(false);
             }
             if ui
-                .add_enabled(enabled && !self.library.folders.is_empty(), egui::Button::new("Rescan"))
+                .add_enabled(
+                    enabled && !self.library.folders.is_empty(),
+                    egui::Button::new("Rescan"),
+                )
                 .clicked()
             {
                 self.scan(self.library.folders.iter().cloned().collect(), false);
@@ -1204,6 +1366,7 @@ impl App {
         });
     }
 
+    #[cfg(not(feature = "complete"))]
     fn player_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
@@ -1375,10 +1538,14 @@ impl App {
         if self.lyrics.is_empty() {
             ui.label("No local lyrics for this track.");
         } else {
+            let position_ms = self.player.position().as_millis() as i64;
+            let position = Duration::from_millis(
+                (position_ms + self.library.offline.lyrics_offset_ms).max(0) as u64,
+            );
             let active = self
                 .lyrics
                 .iter()
-                .rposition(|(time, _)| time.is_some_and(|time| time <= self.player.position()));
+                .rposition(|(time, _)| time.is_some_and(|time| time <= position));
             let new_line = ui.data_mut(|data| {
                 let id = Id::new("active-lyric");
                 let old = data.get_temp::<usize>(id);
@@ -1394,7 +1561,12 @@ impl App {
                         RichText::new(text).strong()
                     } else {
                         RichText::new(text)
-                    };
+                    }
+                    .size(if cfg!(feature = "complete") {
+                        self.library.offline.lyrics_font_size
+                    } else {
+                        14.0
+                    });
                     let row = ui.add(egui::Label::new(line).wrap().sense(Sense::click()));
                     if Some(index) == active && new_line {
                         row.scroll_to_me(Some(Align::Center));
@@ -1411,9 +1583,13 @@ impl App {
     }
 
     fn content(&mut self, ui: &mut Ui) {
-        self.toolbar(ui);
-        ui.separator();
+        #[cfg(not(feature = "complete"))]
+        {
+            self.toolbar(ui);
+            ui.separator();
+        }
         if self.page == Page::Settings {
+            #[cfg(not(feature = "complete"))]
             ScrollArea::vertical().show(ui, |ui| self.settings(ui));
             return;
         }
@@ -1432,7 +1608,7 @@ impl App {
         ui.horizontal(|ui| {
             if is_group {
                 let covers = self.collection_cover(&page);
-                draw_cover(&mut self.artwork, ui, &covers, 77.0);
+                draw_cover(&mut self.artwork, ui, &covers, 77.0, 8.0);
             }
             ui.vertical(|ui| {
                 ui.heading(title);
@@ -1476,11 +1652,30 @@ impl App {
                     ));
                 }
             });
+            #[cfg(feature = "complete")]
+            if page == Page::Songs {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(self.work.is_none(), egui::Button::new("Add music folder"))
+                        .clicked()
+                    {
+                        self.browse_music(true);
+                    }
+                });
+            }
         });
+        #[cfg(feature = "complete")]
+        self.classic_collection_tools(ui, &page, &mut action);
         ui.separator();
         if matches!(page, Page::Artists | Page::Albums | Page::Playlists) {
+            #[cfg(feature = "complete")]
+            self.classic_groups(ui, &mut action);
+            #[cfg(not(feature = "complete"))]
             self.group_rows(ui, &mut action);
         } else {
+            #[cfg(feature = "complete")]
+            self.classic_songs(ui, &page, &mut action);
+            #[cfg(not(feature = "complete"))]
             self.song_rows(ui, &page, &mut action);
         }
         if let Some(action) = action {
@@ -1497,6 +1692,7 @@ impl App {
         }
     }
 
+    #[cfg(not(feature = "complete"))]
     fn group_rows(&mut self, ui: &mut Ui, action: &mut Option<Action>) {
         if self.view.groups.is_empty() {
             ui.label("Nothing matches this view.");
@@ -1515,11 +1711,9 @@ impl App {
                                 .and_then(|list| list.artwork.as_ref())
                                 .is_some();
                             let cover = match &page {
-                                Page::Album(key) => artwork_for(
-                                    &self.library,
-                                    &self.library.album_tracks(key),
-                                    1,
-                                ),
+                                Page::Album(key) => {
+                                    artwork_for(&self.library, &self.library.album_tracks(key), 1)
+                                }
                                 Page::Artist(name) => {
                                     let songs: Vec<PathBuf> = self
                                         .library
@@ -1537,7 +1731,7 @@ impl App {
                                 }
                                 _ => self.collection_cover(&page),
                             };
-                            draw_cover(&mut self.artwork, ui, &cover, 38.0);
+                            draw_cover(&mut self.artwork, ui, &cover, 38.0, 5.0);
                             let text = if favorite {
                                 format!("★  {title}")
                             } else {
@@ -1560,6 +1754,7 @@ impl App {
             });
     }
 
+    #[cfg(not(feature = "complete"))]
     fn song_rows(&mut self, ui: &mut Ui, page: &Page, action: &mut Option<Action>) {
         if self.view.songs.is_empty() {
             ui.label(
@@ -1736,6 +1931,7 @@ impl App {
         });
     }
 
+    #[cfg(not(feature = "complete"))]
     fn settings(&mut self, ui: &mut Ui) {
         ui.heading("Settings");
         if ui
@@ -1746,10 +1942,17 @@ impl App {
             self.dirty = true;
             self.save();
         }
+        self.media_settings(ui);
+        self.playback_settings(ui);
+        self.storage_settings(ui);
+        self.converter_settings(ui);
+    }
+
+    fn media_settings(&mut self, ui: &mut Ui) {
         if ui
             .checkbox(
                 &mut self.library.share_playback,
-                "Share playback with the desktop (MPRIS / Pano Scrobbler)",
+                "Share playback with the desktop",
             )
             .changed()
         {
@@ -1757,22 +1960,16 @@ impl App {
             self.dirty = true;
             self.save();
         }
-        if self.library.share_playback {
-            ui.label(
-                "Pano Scrobbler can now see this player. Connect your Last.fm account \
-                 inside Pano Scrobbler, then enable wdvx in Pano's list of apps.",
-            );
-        } else {
-            ui.label(
-                "Optional: install Pano Scrobbler, connect it to Last.fm there, \
-                 then enable this to share playback (MPRIS) with it.",
-            );
-        }
+        ui.label("Lets local media controls and third-party players see the current track through the operating system.");
+    }
+
+    fn playback_settings(&mut self, ui: &mut Ui) {
         ui.heading("Playback");
         if ui
             .checkbox(&mut self.library.crossfade_enabled, "Crossfade")
             .changed()
         {
+            self.player.cancel_queued();
             self.dirty = true;
             self.save();
         }
@@ -1783,8 +1980,11 @@ impl App {
                 self.library.crossfade_duration_ms / 1000
             ));
             if ui.button("-").clicked() {
-                self.library.crossfade_duration_ms =
-                    self.library.crossfade_duration_ms.saturating_sub(1000).max(1000);
+                self.library.crossfade_duration_ms = self
+                    .library
+                    .crossfade_duration_ms
+                    .saturating_sub(1000)
+                    .max(1000);
                 self.dirty = true;
                 self.save();
             }
@@ -1799,10 +1999,17 @@ impl App {
             .checkbox(&mut self.library.automix_enabled, "AutoMix")
             .changed()
         {
+            if self.library.automix_enabled {
+                self.library.crossfade_enabled = true;
+                self.player.cancel_queued();
+            }
             self.dirty = true;
             self.save();
         }
         ui.label("Choose transitions using the track's timing and analysis.");
+    }
+
+    fn storage_settings(&mut self, ui: &mut Ui) {
         ui.separator();
         ui.heading("Music folders");
         ui.horizontal(|ui| {
@@ -1829,9 +2036,7 @@ impl App {
                 self.scan(self.library.folders.iter().cloned().collect(), false);
             }
         });
-        for folder in &self.library.folders {
-            ui.label(folder.display().to_string());
-        }
+        self.folder_rows(ui);
         ui.separator();
         ui.heading("Import wdvx 0.4.2");
         ui.label("Copies playlists, custom albums, favourites and listening data. Close the old app before importing.");
@@ -1858,9 +2063,82 @@ impl App {
             "Rust library: {}",
             self.dir.join("library.json").display()
         ));
+    }
+
+    fn folder_rows(&mut self, ui: &mut Ui) {
+        let mut remove = None;
+        #[cfg(feature = "complete")]
+        let mut open = None;
+        for folder in &self.library.folders {
+            ui.horizontal(|ui| {
+                #[cfg(feature = "complete")]
+                if ui.button(folder.display().to_string()).clicked() {
+                    open = Some(folder.clone());
+                }
+                #[cfg(not(feature = "complete"))]
+                ui.label(folder.display().to_string());
+                if ui
+                    .add_enabled(self.work.is_none(), egui::Button::new("Remove"))
+                    .clicked()
+                {
+                    remove = Some(folder.clone());
+                }
+            });
+        }
+        #[cfg(feature = "complete")]
+        if let Some(folder) = open {
+            self.go(Page::Folder(folder));
+        }
+        if let Some(folder) = remove {
+            self.account_listening();
+            self.library.remove_folder(&folder);
+            self.queue
+                .retain(|path| self.library.tracks.contains_key(path));
+            self.player.cancel_queued();
+            if self.queue.current.is_none() {
+                self.player.stop();
+                self.listening_to = None;
+                self.lyrics.clear();
+            }
+            self.publish_playback(true);
+            self.changed();
+            self.save();
+        }
+    }
+
+    fn converter_settings(&mut self, ui: &mut Ui) {
         ui.separator();
         ui.heading("Audio Converter");
         ui.label("Requires FFmpeg. The original files are kept.");
+        #[cfg(feature = "complete")]
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    self.work.is_none(),
+                    egui::Button::new("Choose audio files…"),
+                )
+                .clicked()
+            {
+                self.job(|| {
+                    Ok(rfd::FileDialog::new()
+                        .pick_files()
+                        .map_or(Job::Cancelled, Job::ConverterFiles))
+                });
+            }
+            if ui
+                .add_enabled(
+                    self.work.is_none(),
+                    egui::Button::new("Choose output folder…"),
+                )
+                .clicked()
+            {
+                self.job(|| {
+                    Ok(rfd::FileDialog::new()
+                        .pick_folder()
+                        .map_or(Job::Cancelled, Job::ConverterFolder))
+                });
+            }
+        });
         ui.add(
             egui::TextEdit::multiline(&mut self.convert_paths)
                 .hint_text("Audio paths, one per line")
@@ -2062,6 +2340,8 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(feature = "complete")]
+        self.check_file_requests();
         self.tick();
         let dropped: Vec<_> = ctx.input(|input| {
             input
@@ -2074,31 +2354,36 @@ impl eframe::App for App {
         if !dropped.is_empty() {
             self.scan(dropped, false);
         }
-        let frame = Frame::new()
-            .inner_margin(14)
-            .fill(ctx.style().visuals.panel_fill);
-        egui::TopBottomPanel::bottom("player")
-            .frame(frame)
-            .show(ctx, |ui| self.player_bar(ui));
-        egui::SidePanel::left("library")
-            .frame(frame)
-            .exact_width(171.0)
-            .show(ctx, |ui| self.sidebar(ui));
-        if self.show_queue || self.show_lyrics {
-            egui::SidePanel::right("details")
+        #[cfg(not(feature = "complete"))]
+        {
+            let frame = Frame::new()
+                .inner_margin(14)
+                .fill(ctx.style().visuals.panel_fill);
+            egui::TopBottomPanel::bottom("player")
                 .frame(frame)
-                .default_width(245.0)
-                .show(ctx, |ui| {
-                    if self.show_queue {
-                        self.queue_panel(ui);
-                    } else {
-                        self.lyrics_panel(ui);
-                    }
-                });
+                .show(ctx, |ui| self.player_bar(ui));
+            egui::SidePanel::left("library")
+                .frame(frame)
+                .exact_width(171.0)
+                .show(ctx, |ui| self.sidebar(ui));
+            if self.show_queue || self.show_lyrics {
+                egui::SidePanel::right("details")
+                    .frame(frame)
+                    .default_width(245.0)
+                    .show(ctx, |ui| {
+                        if self.show_queue {
+                            self.queue_panel(ui);
+                        } else {
+                            self.lyrics_panel(ui);
+                        }
+                    });
+            }
+            egui::CentralPanel::default()
+                .frame(frame)
+                .show(ctx, |ui| self.content(ui));
         }
-        egui::CentralPanel::default()
-            .frame(frame)
-            .show(ctx, |ui| self.content(ui));
+        #[cfg(feature = "complete")]
+        self.draw_classic(ctx);
         self.show_dialog(ctx);
         if self.player.playing()
             || self.player.loading()
@@ -2113,9 +2398,22 @@ impl eframe::App for App {
                 },
             ));
         }
+        if let Some(until) = self.sleep_until {
+            ctx.request_repaint_after(
+                until
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_secs(1)),
+            );
+        }
+        #[cfg(feature = "complete")]
+        ctx.request_repaint_after(Duration::from_secs(1));
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(feature = "complete")]
+        if let Some(gl) = _gl {
+            self.close_glass(gl);
+        }
         self.account_listening();
         self.save();
     }
@@ -2187,10 +2485,11 @@ fn draw_cover(
     ui: &mut Ui,
     covers: &[PathBuf],
     size: f32,
+    radius: f32,
 ) {
     let (area, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     ui.painter()
-        .rect_filled(area, 5.0, ui.visuals().faint_bg_color);
+        .rect_filled(area, radius, ui.visuals().faint_bg_color);
     if covers.is_empty() {
         ui.painter().text(
             area.center(),
@@ -2243,7 +2542,11 @@ fn draw_cover(
                 egui::vec2(1.0, ratio)
             };
             let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), scale);
-            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+            let radius = if covers.len() == 1 { radius } else { 0.0 };
+            ui.painter().add(
+                egui::epaint::RectShape::filled(rect, radius, Color32::WHITE)
+                    .with_texture(texture.id(), uv),
+            );
         }
     }
 }
@@ -2272,8 +2575,14 @@ fn scan_job(paths: Vec<PathBuf>, art: &Path, play: bool) -> Result<Job> {
         .cloned()
         .collect();
     let tracks = library::scan_paths(&existing, art);
+    let explicit = tracks
+        .iter()
+        .filter(|(path, _)| existing.contains(path))
+        .map(|(path, _)| path.clone())
+        .collect();
     Ok(Job::Scan {
         folders,
+        explicit,
         tracks,
         play,
     })

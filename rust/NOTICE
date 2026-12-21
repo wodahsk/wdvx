@@ -7,6 +7,10 @@ wdvx desktop branding.
 
 Convx bundles source vendored from third-party open-source projects.
 
+The Rust desktop edition uses a subset of Lucide Icons 1.94.0
+(https://lucide.dev/). See assets/LUCIDE-LICENSE.txt for the ISC license
+and the MIT notice for icons derived from Feather.
+
 ## Lyrics providers
 
 The provider clients and lyric parsers in lyrics/.../lyrics/bitchord are

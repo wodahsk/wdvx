@@ -37,6 +37,7 @@ pub struct Plan {
     pub fade: f64,
     /// Seconds into the incoming track to cue from.
     pub cue: f64,
+    pub rate: f32,
 }
 
 impl Plan {
@@ -47,6 +48,7 @@ impl Plan {
             transition_end: 0.0,
             fade: 0.0,
             cue: 0.0,
+            rate: 1.0,
         }
     }
 }
@@ -155,6 +157,7 @@ fn standard_plan(
         transition_end: duration,
         fade,
         cue: audible_start_of(next),
+        rate: 1.0,
     }
 }
 
@@ -197,6 +200,7 @@ fn plain_plan(
         transition_end: anchor,
         fade: anchor - start,
         cue: audible_start_of(next),
+        rate: 1.0,
     }
 }
 
@@ -257,10 +261,7 @@ pub fn plan(
     let mix_out = mix_out_of(current, duration);
     let content_end = content_end_of(current, duration);
     let interior_mix_out = mix_out < content_end - 1.0;
-    if sequential
-        && same_album_sequential(current_track, next_track)
-        && !interior_mix_out
-    {
+    if sequential && same_album_sequential(current_track, next_track) && !interior_mix_out {
         let start = (duration - 0.45).max(0.0);
         return Plan {
             should_start: position >= start,
@@ -268,6 +269,7 @@ pub fn plan(
             transition_end: duration,
             fade: 0.12,
             cue: audible_start_of(next),
+            rate: 1.0,
         };
     }
 
@@ -284,15 +286,26 @@ pub fn plan(
         // Beat-align the start on the outgoing grid.
         let snapped = cur.first_beat
             + ((start - cur.first_beat) / cur.beat_interval).round() * cur.beat_interval;
-        start = clamp(snapped, (mix_out - overlap - 2.0).max(0.0), (mix_out - 0.05).max(0.0));
+        start = clamp(
+            snapped,
+            (mix_out - overlap - 2.0).max(0.0),
+            (mix_out - 0.05).max(0.0),
+        );
     }
     let fade = (mix_out - start).max(0.0);
+    let ratio = normalized_ratio(cur.bpm, nxt.bpm);
+    let rate = if cfg!(feature = "complete") && (ratio - 1.0).abs() <= 0.08 {
+        ratio as f32
+    } else {
+        1.0
+    };
     Plan {
         should_start: position >= start,
         transition_start: start,
         transition_end: mix_out,
         fade,
         cue: audible_start_of(next),
+        rate,
     }
 }
 
@@ -331,9 +344,29 @@ mod tests {
     fn standard_fade_starts_at_duration_minus_setting() {
         let cur = track("a", "x", Some(1));
         let nxt = track("b", "y", Some(1));
-        let before = plan(Mode::Standard, 240.0, 232.0, 5.0, None, None, &cur, &nxt, false);
+        let before = plan(
+            Mode::Standard,
+            240.0,
+            232.0,
+            5.0,
+            None,
+            None,
+            &cur,
+            &nxt,
+            false,
+        );
         assert!(!before.should_start);
-        let at = plan(Mode::Standard, 240.0, 236.0, 5.0, None, None, &cur, &nxt, false);
+        let at = plan(
+            Mode::Standard,
+            240.0,
+            236.0,
+            5.0,
+            None,
+            None,
+            &cur,
+            &nxt,
+            false,
+        );
         assert!(at.should_start);
         assert_eq!(at.fade, 5.0);
         assert_eq!(at.transition_start, 235.0);
@@ -364,7 +397,17 @@ mod tests {
     fn smart_uses_plain_fallback_without_analysis() {
         let cur = track("a", "x", Some(1));
         let nxt = track("b", "y", Some(1));
-        let p = plan(Mode::Smart, 240.0, 238.0, 5.0, None, None, &cur, &nxt, false);
+        let p = plan(
+            Mode::Smart,
+            240.0,
+            238.0,
+            5.0,
+            None,
+            None,
+            &cur,
+            &nxt,
+            false,
+        );
         assert!(p.should_start);
         assert!(p.fade >= 1.0 && p.fade <= 16.0, "fade={}", p.fade);
         assert!((p.transition_start + p.fade - 240.0).abs() < 1e-9);

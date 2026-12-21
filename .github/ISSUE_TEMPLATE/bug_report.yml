@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Convx is broken
+description: Report a problem with wdvx desktop
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -13,7 +13,7 @@ body:
     attributes:
       label: Before you submit
       options:
-        - label: I'm using the [latest nightly build](https://github.com/cosmictaserdev-creator/Convx/releases/tag/2.0.0-nightly) (or the problem also happens on stable).
+        - label: I checked whether the problem happens in the latest wdvx release.
           required: true
         - label: I searched the existing issues and this isn't a duplicate.
           required: true
@@ -24,16 +24,14 @@ body:
       label: Where does it happen?
       options:
         - Player (now playing, mini player, queue)
-        - Playback (audio, streaming, crossfade, Automix)
+        - Playback (audio, crossfade, AutoMix)
         - Lyrics
         - Library, playlists or downloads
         - Search
         - Settings
         - Look and animations (glass, themes)
-        - Accounts (YouTube Music, Spotify, Discord, Last.fm)
-        - Listen Together
-        - Network storage
-        - Widgets or notifications
+        - Migration from v0.4.2
+        - Media controls or file associations
         - Other
     validations:
       required: true
@@ -74,28 +72,27 @@ body:
   - type: input
     id: app-version
     attributes:
-      label: Convx version
-      description: Settings → Help & About → About. For a nightly, give the date you installed it.
-      placeholder: "2.0.0 nightly"
+      label: wdvx version
+      description: Use the release tag or the executable's --version output.
+      placeholder: "v0.5.0"
     validations:
       required: true
 
   - type: dropdown
     id: build
     attributes:
-      label: Which build?
+      label: Which edition?
       options:
-        - Nightly
-        - Stable
-        - Debug build I made myself
+        - Complete
+        - Lite
     validations:
       required: true
 
   - type: input
-    id: android-version
+    id: platform
     attributes:
-      label: Android version and device
-      placeholder: "Android 15, Pixel 8"
+      label: Operating system and architecture
+      placeholder: "Raspberry Pi OS 64-bit, ARM64"
     validations:
       required: true
 
@@ -103,5 +100,5 @@ body:
     id: logs
     attributes:
       label: Logs, screenshots or a recording
-      description: For a crash, paste the report from Settings → Help & About → Crash report, or `adb logcat` output. Drag screenshots or a screen recording here.
+      description: For a crash, include any output you see when launching wdvx from a terminal.
       render: shell

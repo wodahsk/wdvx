@@ -12,7 +12,11 @@ use std::{
     fs::File,
     io::BufReader,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
+    },
     time::Duration,
 };
 
@@ -48,6 +52,26 @@ pub struct Queue {
 }
 
 impl Queue {
+    pub fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
+        self.manual.retain(|path| keep(path));
+        self.automatic.retain(|path| keep(path));
+        self.past.retain(|path| keep(path));
+        self.context.retain(|path| keep(path));
+        if self.current.as_deref().is_some_and(|path| !keep(path)) {
+            self.current = None;
+            self.position_ms = 0;
+        }
+    }
+
+    pub fn remember_context(&mut self) {
+        self.context = self
+            .past
+            .iter()
+            .chain(self.current.iter())
+            .chain(self.automatic.iter())
+            .cloned()
+            .collect();
+    }
     pub fn start(
         &mut self,
         mut context: Vec<PathBuf>,
@@ -105,7 +129,7 @@ impl Queue {
         if let Some(track) = self.automatic.front() {
             return Some(track.clone());
         }
-        if self.repeat == Repeat::All {
+        if self.repeat == Repeat::All && !self.shuffle {
             return self.context.first().cloned();
         }
         None
@@ -172,6 +196,7 @@ struct FadingOut {
 struct FadeIn {
     elapsed: Duration,
     total: Duration,
+    rate: f32,
 }
 
 /// A track already appended to the current sink for gapless playback:
@@ -179,8 +204,56 @@ struct FadeIn {
 /// the outgoing (`from`) and incoming (`into`) tracks.
 pub struct Queued {
     pub path: PathBuf,
-    pub from: Duration,
     pub into: Duration,
+    started: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Queued {
+    pub fn started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+}
+
+struct Upcoming<S> {
+    source: S,
+    started: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    first: bool,
+}
+
+impl<S: Source> Iterator for Upcoming<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let sample = self.source.next()?;
+        if self.first {
+            self.first = false;
+            self.started.store(true, Ordering::Release);
+        }
+        Some(sample)
+    }
+}
+
+impl<S: Source> Source for Upcoming<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.source.current_span_len()
+    }
+    fn channels(&self) -> rodio::ChannelCount {
+        self.source.channels()
+    }
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.source.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.source.total_duration()
+    }
+    fn try_seek(&mut self, pos: Duration) -> std::result::Result<(), rodio::source::SeekError> {
+        self.source.try_seek(pos)
+    }
 }
 
 /// Equal-power crossfade gains, matching the Java desktop envelope.
@@ -199,10 +272,14 @@ pub struct Player {
     decoding: Option<Receiver<Result<Decoded>>>,
     fading: Option<FadingOut>,
     fade_in: Option<FadeIn>,
-    pending_fade: Option<Duration>,
+    pending_fade: Option<(Duration, f32)>,
+    pending_position: Duration,
+    position_offset: Duration,
     preloaded: Option<(PathBuf, Receiver<Result<Decoded>>)>,
     queued: Option<Queued>,
     base_volume: f32,
+    #[cfg(feature = "complete")]
+    equalizer: std::sync::Arc<crate::equalizer::LiveEq>,
     pub duration: Option<Duration>,
 }
 
@@ -218,13 +295,19 @@ fn prepare_decoder(path: &Path) -> Result<Decoded> {
 }
 
 impl Player {
-    pub fn play(&mut self, path: &Path, volume: f32, duration_ms: u64) -> Result<bool> {
+    pub fn play(
+        &mut self,
+        path: &Path,
+        volume: f32,
+        duration_ms: u64,
+        position: Duration,
+    ) -> Result<bool> {
         self.stop();
         self.duration = (duration_ms > 0).then(|| Duration::from_millis(duration_ms));
         let file = File::open(path)?;
         match Decoder::try_from(file) {
             Ok(source) => {
-                self.start(source, volume)?;
+                self.start(source, volume, position)?;
                 Ok(true)
             }
             Err(_) => {
@@ -235,12 +318,13 @@ impl Player {
                     let _ = sender.send(prepare_decoder(&owned));
                 });
                 self.decoding = Some(receiver);
+                self.pending_position = position;
                 Ok(false)
             }
         }
     }
 
-    fn start(&mut self, source: Decoded, volume: f32) -> Result<()> {
+    fn start(&mut self, mut source: Decoded, volume: f32, position: Duration) -> Result<()> {
         let stream = match &mut self.stream {
             Some(stream) => stream,
             slot @ None => {
@@ -254,14 +338,40 @@ impl Player {
         };
         let sink = Sink::connect_new(stream.mixer());
         self.duration = source.total_duration().or(self.duration);
+        let position = self
+            .duration
+            .map_or(position, |length| position.min(length));
+        self.position_offset = if !position.is_zero() && source.try_seek(position).is_ok() {
+            position
+        } else {
+            Duration::ZERO
+        };
         self.base_volume = volume;
         sink.set_volume(if self.fade_in.is_some() { 0.0 } else { volume });
-        sink.append(source);
+        if let Some(fade) = &self.fade_in {
+            sink.set_speed(fade.rate);
+        }
+        self.append(&sink, source);
         self.sink = Some(sink);
         Ok(())
     }
 
-    fn begin_fade(&mut self, fade: Duration) {
+    fn append(&self, sink: &Sink, source: impl Source + Send + 'static) {
+        #[cfg(feature = "complete")]
+        sink.append(crate::equalizer::Filtered::new(
+            source,
+            self.equalizer.clone(),
+        ));
+        #[cfg(not(feature = "complete"))]
+        sink.append(source);
+    }
+
+    #[cfg(feature = "complete")]
+    pub fn set_equalizer(&self, profile: &crate::preferences::Equalizer) {
+        self.equalizer.set(profile);
+    }
+
+    fn begin_fade(&mut self, fade: Duration, rate: f32) {
         if fade.is_zero() || self.sink.is_none() {
             return;
         }
@@ -276,12 +386,10 @@ impl Player {
         self.fade_in = Some(FadeIn {
             elapsed: Duration::ZERO,
             total: fade,
+            rate,
         });
     }
 
-    /// Start `path` at `cue`, fading the current track out over `fade`
-    /// (equal-power) while the new one fades in. Without a loaded track
-    /// this is a plain play. Returns false while decoding in background.
     /// Start decoding `path` in the background so a later crossfade to
     /// it does not block the UI thread (or leave an audible gap) while
     /// the format is being probed/decoded.
@@ -304,6 +412,7 @@ impl Player {
         self.preloaded = Some((path.to_path_buf(), receiver));
     }
 
+    /// Cue the next track without seeking the sink, which would cancel the fade.
     pub fn play_crossfade(
         &mut self,
         path: &Path,
@@ -311,6 +420,7 @@ impl Player {
         duration_ms: u64,
         fade: Duration,
         cue: Duration,
+        rate: f32,
     ) -> Result<bool> {
         let has_current = self.sink.is_some();
         self.duration = (duration_ms > 0).then(|| Duration::from_millis(duration_ms));
@@ -321,21 +431,19 @@ impl Player {
         {
             let (_, receiver) = self.preloaded.take().unwrap();
             match receiver.try_recv() {
-                Ok(Ok(mut source)) => {
-                    if !cue.is_zero() {
-                        let _ = source.try_seek(cue);
-                    }
+                Ok(Ok(source)) => {
                     if has_current {
-                        self.begin_fade(fade);
+                        self.begin_fade(fade, rate);
                     }
-                    self.start(source, volume)?;
+                    self.start(source, volume, cue)?;
                     return Ok(true);
                 }
                 Ok(Err(error)) => return Err(error),
                 Err(TryRecvError::Empty) => {
                     self.decoding = Some(receiver);
+                    self.pending_position = cue;
                     if has_current && !fade.is_zero() {
-                        self.pending_fade = Some(fade);
+                        self.pending_fade = Some((fade, rate));
                     }
                     return Ok(false);
                 }
@@ -346,14 +454,11 @@ impl Player {
         }
         let file = File::open(path)?;
         match Decoder::try_from(file) {
-            Ok(mut source) => {
-                if !cue.is_zero() {
-                    let _ = source.try_seek(cue);
-                }
+            Ok(source) => {
                 if has_current {
-                    self.begin_fade(fade);
+                    self.begin_fade(fade, rate);
                 }
-                self.start(source, volume)?;
+                self.start(source, volume, cue)?;
                 Ok(true)
             }
             Err(_) => {
@@ -363,8 +468,9 @@ impl Player {
                     let _ = sender.send(prepare_decoder(&owned));
                 });
                 self.decoding = Some(receiver);
+                self.pending_position = cue;
                 if has_current && !fade.is_zero() {
-                    self.pending_fade = Some(fade);
+                    self.pending_fade = Some((fade, rate));
                 }
                 Ok(false)
             }
@@ -395,6 +501,7 @@ impl Player {
             self.fade_in = None;
             if let Some(sink) = &self.sink {
                 sink.set_volume(base_volume);
+                sink.set_speed(1.0);
             }
         }
         let finish_fading = if let Some(outgoing) = self.fading.as_mut() {
@@ -415,8 +522,7 @@ impl Player {
 
     /// Append the pre-decoded next track to the current sink for
     /// gapless playback. Returns its path when appended. The caller
-    /// promotes it to "current" once it actually becomes audible
-    /// (position wraps or passes the outgoing duration).
+    /// promotes it once the audio mixer actually starts pulling samples.
     pub fn append_preloaded(&mut self) -> Option<PathBuf> {
         if self.queued.is_some() || self.sink.is_none() {
             return None;
@@ -425,12 +531,22 @@ impl Player {
         match receiver.try_recv() {
             Ok(Ok(source)) => {
                 let into = source.total_duration().unwrap_or_default();
-                let from = self.duration.unwrap_or_default();
-                self.sink.as_ref()?.append(source);
+                let started = Arc::new(AtomicBool::new(false));
+                let cancelled = Arc::new(AtomicBool::new(false));
+                self.append(
+                    self.sink.as_ref()?,
+                    Upcoming {
+                        source,
+                        started: started.clone(),
+                        cancelled: cancelled.clone(),
+                        first: true,
+                    },
+                );
                 self.queued = Some(Queued {
                     path: path.clone(),
-                    from,
                     into,
+                    started,
+                    cancelled,
                 });
                 Some(path)
             }
@@ -448,7 +564,15 @@ impl Player {
     }
 
     pub fn take_queued(&mut self) -> Option<Queued> {
+        self.position_offset = Duration::ZERO;
         self.queued.take()
+    }
+
+    pub fn cancel_queued(&mut self) {
+        if let Some(track) = self.queued.take() {
+            track.cancelled.store(true, Ordering::Release);
+        }
+        self.preloaded = None;
     }
 
     pub fn finish_loading(&mut self, volume: f32) -> Result<bool> {
@@ -461,11 +585,13 @@ impl Player {
             Err(TryRecvError::Disconnected) => Err("The audio decoder stopped".into()),
         };
         self.decoding = None;
+        let position = std::mem::take(&mut self.pending_position);
+        let fade = self.pending_fade.take();
         let decoded = result?;
-        if let Some(fade) = self.pending_fade.take() {
-            self.begin_fade(fade);
+        if let Some((fade, rate)) = fade {
+            self.begin_fade(fade, rate);
         }
-        self.start(decoded, volume)?;
+        self.start(decoded, volume, position)?;
         Ok(true)
     }
 
@@ -484,7 +610,10 @@ impl Player {
         self.sink.as_ref().is_some_and(Sink::empty)
     }
     pub fn position(&self) -> Duration {
-        self.sink.as_ref().map(Sink::get_pos).unwrap_or_default()
+        self.sink
+            .as_ref()
+            .map(|sink| self.position_offset + sink.get_pos())
+            .unwrap_or_default()
     }
 
     pub fn pause(&self, paused: bool) {
@@ -502,12 +631,14 @@ impl Player {
     }
 
     pub fn seek(&mut self, position: Duration) -> Result<()> {
+        self.cancel_queued();
         if let Some(sink) = &self.sink {
             sink.try_seek(
                 self.duration
                     .map_or(position, |duration| position.min(duration)),
             )
             .map_err(|error| error.to_string())?;
+            self.position_offset = Duration::ZERO;
         }
         // A seek abandons any in-flight transition.
         self.fading = None;
@@ -515,16 +646,17 @@ impl Player {
         self.pending_fade = None;
         if let Some(sink) = &self.sink {
             sink.set_volume(self.base_volume);
+            sink.set_speed(1.0);
         }
         Ok(())
     }
 
     pub fn volume(&mut self, volume: f32) {
         self.base_volume = volume;
-        if self.fade_in.is_none() {
-            if let Some(sink) = &self.sink {
-                sink.set_volume(volume);
-            }
+        if self.fade_in.is_none()
+            && let Some(sink) = &self.sink
+        {
+            sink.set_volume(volume);
         }
     }
 
@@ -534,8 +666,9 @@ impl Player {
         self.fading = None;
         self.fade_in = None;
         self.pending_fade = None;
-        self.preloaded = None;
-        self.queued = None;
+        self.pending_position = Duration::ZERO;
+        self.position_offset = Duration::ZERO;
+        self.cancel_queued();
         self.duration = None;
     }
 }
