@@ -18,7 +18,7 @@ struct Gpu {
 }
 
 impl Glass {
-    pub fn draw(&self, ui: &Ui, area: Rect, appearance: &Appearance, tint: Color32) {
+    pub fn draw(&self, ui: &Ui, area: Rect, appearance: &Appearance, tint: Color32, radius: f32) {
         if !appearance.glass_enabled {
             return;
         }
@@ -91,7 +91,7 @@ impl Glass {
                         parameters[3],
                     );
                     gl.uniform_2_f32(gpu.uniforms[4].as_ref(), parameters[4], parameters[5]);
-                    gl.uniform_1_f32(gpu.uniforms[5].as_ref(), 29.0 * scale);
+                    gl.uniform_1_f32(gpu.uniforms[5].as_ref(), radius * scale);
                     gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 }
             })),
@@ -217,7 +217,12 @@ void main() {
   }
   float gray = dot(color, vec3(.2126,.7152,.0722));
   color = mix(mix(vec3(gray), color, design.w), tint, design.z);
-  float light = smoothstep(-3.0, .0, sdf) * (.05 + .08 * effects.y) * (uv.y * 2.0 - 1.0);
+  float light = 0.0;
+  if (radius > 0.0) {
+    float bright = step(.5, gray);
+    color -= (1.0 - smoothstep(.32, .99, uv.y)) * mix(.028, .13, bright);
+    light = smoothstep(-3.0, .0, sdf) * (.05 + .08 * effects.y) * (uv.y * 2.0 - 1.0);
+  }
   float alpha = 1.0 - smoothstep(-.5,.5,sdf);
   pixel = vec4(clamp(color + light,0.0,1.0) * alpha, alpha);
 }

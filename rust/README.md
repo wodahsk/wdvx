@@ -32,7 +32,7 @@ Open **Albums** for albums built from file tags, or create your own with **New a
 ## Playback and customization
 
 - Click the track title in Complete's floating player to expand it. The player controls open the queue and lyrics. Lyrics come from embedded tags or `.lrc` and `.txt` files beside the audio file.
-- Use **Settings → Playback** for crossfade, adaptive AutoMix, the equalizer, and the sleep timer. Use **Settings → Lyrics** for text size and timing offset.
+- Use **Settings → Playback** for crossfade, adaptive AutoMix, and the equalizer. The expanded player's **Playback options** menu includes the sleep timer. Use **Settings → Lyrics** for text size and timing offset.
 - **Settings → Appearance** controls theme, accent, colors, fonts, sidebar size, and glass. Glass needs OpenGL 3; a tinted surface is used on older drivers. Under **Player**, reorder or hide sections, choose a wide or stacked layout, place stickers, replace media-control icons, or import/export a `.convxpreset`.
 - **Settings → Desktop** can share playback with the system (MPRIS on Linux and SMTC on Windows). External scrobblers are separate applications. On Windows, you can also register wdvx as a candidate for the default audio player.
 - **Settings → Audio Converter** converts files to MP3, WAV, FLAC, or M4A. It leaves the source in place and avoids overwriting output files.

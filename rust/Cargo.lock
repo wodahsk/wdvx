@@ -3977,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "wdvx-rust"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "eframe",

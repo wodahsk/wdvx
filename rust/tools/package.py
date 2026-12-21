@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory() as directory:
     (package / "assets").mkdir()
     shutil.copyfile(source / "assets/wdvx.png", package / "assets/wdvx.png")
     shutil.copyfile(source / "assets/LUCIDE-LICENSE.txt", package / "assets/LUCIDE-LICENSE.txt")
+    if args.edition == "wdvx":
+        shutil.copyfile(source / "assets/INTER-LICENSE.txt", package / "assets/INTER-LICENSE.txt")
     if not windows:
         shutil.copyfile(source / "asoundrc-wdvx", package / "asoundrc-wdvx")
     if args.ffmpeg:

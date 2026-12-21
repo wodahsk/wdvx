@@ -370,7 +370,11 @@ impl App {
                 self.library.folders.extend(folders);
                 self.library.files.extend(explicit);
                 self.library.scan(tracks);
-                self.message = format!("{} audio files indexed.", files.len());
+                if cfg!(feature = "complete") && !files.is_empty() {
+                    self.message.clear();
+                } else {
+                    self.message = format!("{} audio files indexed.", files.len());
+                }
                 self.changed();
                 self.save();
                 if play {
@@ -1468,6 +1472,7 @@ impl App {
         }
     }
 
+    #[cfg(not(feature = "complete"))]
     fn queue_panel(&mut self, ui: &mut Ui) {
         ui.heading("Queue");
         let track = self
@@ -1533,6 +1538,7 @@ impl App {
         }
     }
 
+    #[cfg(not(feature = "complete"))]
     fn lyrics_panel(&mut self, ui: &mut Ui) {
         ui.heading("Lyrics");
         if self.lyrics.is_empty() {
@@ -1582,6 +1588,7 @@ impl App {
         }
     }
 
+    #[cfg(not(feature = "complete"))]
     fn content(&mut self, ui: &mut Ui) {
         #[cfg(not(feature = "complete"))]
         {
@@ -1652,30 +1659,11 @@ impl App {
                     ));
                 }
             });
-            #[cfg(feature = "complete")]
-            if page == Page::Songs {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add_enabled(self.work.is_none(), egui::Button::new("Add music folder"))
-                        .clicked()
-                    {
-                        self.browse_music(true);
-                    }
-                });
-            }
         });
-        #[cfg(feature = "complete")]
-        self.classic_collection_tools(ui, &page, &mut action);
         ui.separator();
         if matches!(page, Page::Artists | Page::Albums | Page::Playlists) {
-            #[cfg(feature = "complete")]
-            self.classic_groups(ui, &mut action);
-            #[cfg(not(feature = "complete"))]
             self.group_rows(ui, &mut action);
         } else {
-            #[cfg(feature = "complete")]
-            self.classic_songs(ui, &page, &mut action);
-            #[cfg(not(feature = "complete"))]
             self.song_rows(ui, &page, &mut action);
         }
         if let Some(action) = action {
@@ -1865,14 +1853,7 @@ impl App {
             });
     }
 
-    fn charts(&mut self, ui: &mut Ui) {
-        ui.heading("Charts");
-        ui.label("Listening on this device");
-        ui.horizontal_wrapped(|ui| {
-            for (period, title) in Period::LABELS {
-                ui.selectable_value(&mut self.period, period, title);
-            }
-        });
+    fn refresh_charts(&mut self) {
         let today = Local::now().date_naive();
         let cache_key = (self.period, today, self.revision);
         if self
@@ -1887,6 +1868,18 @@ impl App {
                 charts::calculate(&self.library, self.period, today),
             ));
         }
+    }
+
+    #[cfg(not(feature = "complete"))]
+    fn charts(&mut self, ui: &mut Ui) {
+        ui.heading("Charts");
+        ui.label("Listening on this device");
+        ui.horizontal_wrapped(|ui| {
+            for (period, title) in Period::LABELS {
+                ui.selectable_value(&mut self.period, period, title);
+            }
+        });
+        self.refresh_charts();
         let charts = &self.chart_data.as_ref().unwrap().3;
         ui.horizontal_wrapped(|ui| {
             for (value, title) in [
@@ -1963,6 +1956,7 @@ impl App {
         ui.label("Lets local media controls and third-party players see the current track through the operating system.");
     }
 
+    #[cfg(not(feature = "complete"))]
     fn playback_settings(&mut self, ui: &mut Ui) {
         ui.heading("Playback");
         if ui
@@ -2339,6 +2333,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    #[cfg(feature = "complete")]
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(feature = "complete")]
         self.check_file_requests();
