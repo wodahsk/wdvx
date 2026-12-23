@@ -1,11 +1,15 @@
 package com.wdvx.player;
 
+import android.Manifest;
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -148,6 +152,7 @@ public final class WdvxActivity extends NativeActivity {
             intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/zip")
+                    .putExtra("source", source)
                     .putExtra(Intent.EXTRA_TITLE, new File(source).getName());
         } else {
             intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -170,15 +175,33 @@ public final class WdvxActivity extends NativeActivity {
             }
         });
         Intent selected = response.get();
-        return selected == null ? null : documents.handleSelection(kind, extensions, source, selected);
+        return selected == null ? null : documents.handleSelection(kind, selected);
     }
 
-    public void refreshFolder(String folder) throws IOException {
-        documents.refresh(folder);
+    public boolean storageReady() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
-    public void exportToFolder(String folder, String file) throws IOException {
-        documents.exportToFolder(Uri.parse(folder), new File(file));
+    public void requestStorage() {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                try {
+                    startActivity(settings);
+                } catch (RuntimeException unavailable) {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                }
+            } else {
+                requestPermissions(new String[] {
+                        Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE
+                }, 23);
+            }
+        });
     }
 
     @Override

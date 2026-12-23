@@ -313,13 +313,7 @@ impl App {
 
     fn scan(&mut self, paths: Vec<PathBuf>, play: bool) {
         let art = self.dir.join("artwork");
-        self.job(move || {
-            #[cfg(target_os = "android")]
-            for folder in paths.iter().filter(|path| path.is_dir()) {
-                crate::android::refresh(folder)?;
-            }
-            scan_job(paths, &art, play)
-        });
+        self.job(move || scan_job(paths, &art, play));
     }
 
     fn ensure_analysis(&mut self, path: &Path) {
@@ -2098,7 +2092,7 @@ impl App {
         ui.separator();
         ui.heading("Music folders");
         if cfg!(target_os = "android") {
-            ui.label("Imported music is stored privately on this device. Rescan refreshes the selected folders.");
+            ui.label("Music folders are read in place. Rescan updates the library.");
             ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(self.work.is_none(), |ui| {
                     if ui.button("Add music folder").clicked() {

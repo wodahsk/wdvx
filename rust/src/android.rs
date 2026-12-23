@@ -241,31 +241,16 @@ pub fn choose(
     })
 }
 
-pub fn refresh(folder: &Path) -> Result<()> {
-    activity(|env, activity| {
-        let folder = env.new_string(folder.to_string_lossy())?;
-        env.call_method(
-            activity,
-            "refreshFolder",
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&folder)],
-        )?;
-        Ok(())
-    })
+pub fn storage_ready() -> bool {
+    activity(|env, activity| env.call_method(activity, "storageReady", "()Z", &[])?.z())
+        .unwrap_or(false)
 }
 
-pub fn export_folder(folder: &Path, file: &Path) -> Result<()> {
-    activity(|env, activity| {
-        let folder = env.new_string(folder.to_string_lossy())?;
-        let file = env.new_string(file.to_string_lossy())?;
-        env.call_method(
-            activity,
-            "exportToFolder",
-            "(Ljava/lang/String;Ljava/lang/String;)V",
-            &[JValue::Object(&folder), JValue::Object(&file)],
-        )?;
+pub fn request_storage() {
+    let _ = activity(|env, activity| {
+        env.call_method(activity, "requestStorage", "()V", &[])?;
         Ok(())
-    })
+    });
 }
 
 pub fn input(ctx: &egui::Context, raw: &mut egui::RawInput) {

@@ -24,7 +24,7 @@ Get a portable archive from [GitHub Releases](https://github.com/wodahsk/wdvx/re
 
 ### On Android
 
-Open **Local Music** and choose **Add music folder** or **Add files**. wdvx keeps a private copy so it can play your music offline. **Rescan** refreshes registered folders, including local lyrics beside a song. Removing a folder from the library leaves the original files on the device. Audio conversion saves to a folder you choose in Android's file picker.
+Open **Local Music** and choose **Add music folder** or **Add files**. Android asks for access to all files so wdvx can read your music where it already is, like the desktop editions; nothing is copied. **Rescan** updates the library, including local lyrics beside a song. Audio conversion writes to a folder you choose.
 
 Use the top-left menu to browse the library. In Complete, tap the mini player's title or cover to expand it. Android replaces desktop window and file controls with touch navigation and the system file picker. **Share playback with Android** enables system media controls and background playback. The app has no Internet permission.
 

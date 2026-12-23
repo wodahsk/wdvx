@@ -106,12 +106,6 @@ pub fn decode_to_wav(source: &Path) -> Result<File> {
 }
 
 pub fn convert(source: &Path, folder: &Path, format: Format) -> Result<()> {
-    #[cfg(target_os = "android")]
-    if folder.to_string_lossy().starts_with("content://") {
-        let temporary = tempfile::tempdir()?;
-        let output = convert_to_path(source, temporary.path(), format)?;
-        return crate::android::export_folder(folder, &output);
-    }
     convert_to_path(source, folder, format)?;
     Ok(())
 }
