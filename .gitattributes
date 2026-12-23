@@ -1,0 +1,18 @@
+# The shipped product is the Rust app in rust/. The inherited Kotlin/Gradle
+# sources are kept for reference and are excluded from GitHub's language
+# statistics, so the repository reports Rust as its main language.
+app/** linguist-vendored
+artwork/** linguist-vendored
+automation/** linguist-vendored
+canvas/** linguist-vendored
+clients/** linguist-vendored
+core/** linguist-vendored
+feature/** linguist-vendored
+gradle/** linguist-vendored
+integrations/** linguist-vendored
+listen-together-server/** linguist-vendored
+network-storage/** linguist-vendored
+spine/** linguist-vendored
+*.gradle.kts linguist-vendored
+gradlew linguist-vendored
+gradlew.bat linguist-vendored

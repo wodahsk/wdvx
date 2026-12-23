@@ -22,6 +22,8 @@ Rust is the desktop application from **v0.5.0** onward. In **Settings → Storag
 
 ## Build
 
+The application source is in [`rust/`](rust/); the Kotlin tree is the historical base kept for reference.
+
 ```sh
 cd rust
 cargo test --locked
