@@ -1,9 +1,9 @@
 [package]
 name = "wdvx-rust"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "An offline music player for Linux and Windows"
+description = "An offline music player for Linux, Windows, and Android"
 
 [features]
 default = ["complete"]
@@ -16,7 +16,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 lofty = "0.24"
 percent-encoding = "2"
 rand = "0.8"
-rfd = "0.17"
 raw-window-handle = "0.6"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-all"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
@@ -27,8 +26,16 @@ walkdir = "2"
 ttf-parser = { version = "0.25", optional = true }
 zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.17"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
 
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+[target.'cfg(any(windows, target_os = "macos", target_os = "android"))'.dependencies]
 souvlaki = { version = "0.8.3", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["android-native-activity"] }
+jni = "0.21"
+winit = { version = "0.30", default-features = false }

@@ -3977,11 +3977,12 @@ dependencies = [
 
 [[package]]
 name = "wdvx-rust"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "chrono",
  "eframe",
  "image",
+ "jni 0.21.1",
  "lofty",
  "percent-encoding",
  "rand",
@@ -3995,6 +3996,7 @@ dependencies = [
  "tempfile",
  "ttf-parser",
  "walkdir",
+ "winit",
  "zip",
 ]
 

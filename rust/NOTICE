@@ -7,12 +7,16 @@ wdvx desktop branding.
 
 Convx bundles source vendored from third-party open-source projects.
 
-The Rust desktop edition uses a subset of Lucide Icons 1.94.0
+The Rust Complete edition uses a subset of Lucide Icons 1.94.0
 (https://lucide.dev/). See assets/LUCIDE-LICENSE.txt for the ISC license
 and the MIT notice for icons derived from Feather.
 
 Complete bundles Inter (https://github.com/rsms/inter) under the SIL
 Open Font License 1.1. See assets/INTER-LICENSE.txt.
+
+The Android APKs include FFmpeg 8.1.4 (https://ffmpeg.org/) with LAME 3.100
+(https://lame.sourceforge.io/). See COPYING.FFmpeg and COPYING.LAME in
+the APK assets, and the Android FFmpeg source archive in the release.
 
 ## Lyrics providers
 

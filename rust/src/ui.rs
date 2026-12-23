@@ -2,7 +2,7 @@ use crate::{
     analysis::TrackAnalysis,
     audio_converter::{self, Format},
     charts::{self, Charts, Period},
-    legacy,
+    file_dialog, legacy,
     library::{self, AlbumKey, Collection, Library, Result, Track},
     mpris::Session,
     playback::{Player, Queue, Repeat},
@@ -97,9 +97,9 @@ enum Job {
     Font(String),
     #[cfg(feature = "complete")]
     Notice(String),
-    #[cfg(feature = "complete")]
+    #[cfg(any(feature = "complete", target_os = "android"))]
     ConverterFiles(Vec<PathBuf>),
-    #[cfg(feature = "complete")]
+    #[cfg(any(feature = "complete", target_os = "android"))]
     ConverterFolder(PathBuf),
     Cancelled,
 }
@@ -121,6 +121,7 @@ pub struct App {
     revision: u64,
     page: Page,
     back: Vec<Page>,
+    mobile_menu: bool,
     filter: String,
     view: View,
     artwork: HashMap<PathBuf, Option<TextureHandle>>,
@@ -166,7 +167,11 @@ impl App {
             ),
         };
         let queue = std::mem::take(&mut library.playback);
-        let control = crate::control::serve(&dir);
+        let control = if cfg!(target_os = "android") {
+            None
+        } else {
+            crate::control::serve(&dir)
+        };
         #[cfg(windows)]
         let window = {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -191,6 +196,7 @@ impl App {
             revision: 0,
             page: Page::Songs,
             back: Vec::new(),
+            mobile_menu: false,
             filter: String::new(),
             view: View::default(),
             artwork: HashMap::new(),
@@ -247,6 +253,15 @@ impl App {
             visuals.window_fill = Color32::from_rgb(40, 40, 46);
         }
         visuals.selection.bg_fill = Color32::from_rgb(166, 43, 66);
+        if cfg!(target_os = "android") {
+            self.context.set_theme(if self.library.dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+            self.context
+                .style_mut(|style| style.spacing.interact_size.y = 32.0);
+        }
         self.context.set_visuals(visuals);
     }
 
@@ -274,6 +289,7 @@ impl App {
     }
 
     fn go(&mut self, page: Page) {
+        self.mobile_menu = false;
         if page != self.page {
             #[cfg(feature = "complete")]
             self.clear_forward();
@@ -297,7 +313,13 @@ impl App {
 
     fn scan(&mut self, paths: Vec<PathBuf>, play: bool) {
         let art = self.dir.join("artwork");
-        self.job(move || scan_job(paths, &art, play));
+        self.job(move || {
+            #[cfg(target_os = "android")]
+            for folder in paths.iter().filter(|path| path.is_dir()) {
+                crate::android::refresh(folder)?;
+            }
+            scan_job(paths, &art, play)
+        });
     }
 
     fn ensure_analysis(&mut self, path: &Path) {
@@ -325,19 +347,10 @@ impl App {
     fn browse_music(&mut self, folder: bool) {
         let art = self.dir.join("artwork");
         self.job(move || {
-            let dialog = rfd::FileDialog::new();
             let paths = if folder {
-                dialog.pick_folders()
+                file_dialog::music_folders()?
             } else {
-                dialog
-                    .add_filter(
-                        "Audio",
-                        &[
-                            "mp3", "flac", "wav", "ogg", "m4a", "opus", "aac", "webm", "aiff",
-                            "wma",
-                        ],
-                    )
-                    .pick_files()
+                file_dialog::files("Audio", file_dialog::AUDIO, true)?
             };
             match paths {
                 Some(paths) => scan_job(paths, &art, false),
@@ -413,7 +426,7 @@ impl App {
             }
             #[cfg(feature = "complete")]
             Ok(Job::PlayerAsset(kind, name)) => self.add_player_asset(kind, name),
-            #[cfg(feature = "complete")]
+            #[cfg(any(feature = "complete", target_os = "android"))]
             Ok(Job::ConverterFiles(paths)) => {
                 self.convert_paths = paths
                     .iter()
@@ -421,7 +434,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join("\n");
             }
-            #[cfg(feature = "complete")]
+            #[cfg(any(feature = "complete", target_os = "android"))]
             Ok(Job::ConverterFolder(path)) => self.output_path = path.display().to_string(),
             Ok(Job::Analyzed(path, analysis)) => {
                 self.analyzing.remove(&path);
@@ -1130,6 +1143,48 @@ impl App {
         }
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) fn tick_background(&mut self) -> Duration {
+        if crate::android::take_back() {
+            self.android_back();
+            self.context.request_repaint();
+        }
+        self.tick();
+        if self.player.playing() || self.player.loading() || self.work.is_some() {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_millis(350)
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn android_back(&mut self) {
+        if egui::Popup::is_any_open(&self.context) {
+            egui::Popup::close_all(&self.context);
+            return;
+        }
+        if self.dialog.take().is_some() {
+            return;
+        }
+        if self.mobile_menu || self.show_queue || self.show_lyrics {
+            self.mobile_menu = false;
+            self.show_queue = false;
+            self.show_lyrics = false;
+            return;
+        }
+        #[cfg(feature = "complete")]
+        if self.close_player_overlay() {
+            return;
+        }
+        if let Some(page) = self.back.pop() {
+            self.page = page;
+            self.filter.clear();
+        } else {
+            self.save();
+            crate::android::background_app();
+        }
+    }
+
     fn seek_relative(&mut self, direction: SeekDirection, span: Duration) {
         let position = self.player.position();
         self.seek(match direction {
@@ -1217,9 +1272,8 @@ impl App {
             Action::Cover(page) => {
                 let dir = self.dir.join("artwork");
                 self.job(move || {
-                    let Some(file) = rfd::FileDialog::new()
-                        .add_filter("Image", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
-                        .pick_file()
+                    let Some(file) =
+                        file_dialog::file("Image", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])?
                     else {
                         return Ok(Job::Cancelled);
                     };
@@ -1324,54 +1378,89 @@ impl App {
 
     #[cfg(not(feature = "complete"))]
     fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        let search = |ui: &mut Ui, app: &mut Self| {
             if ui
-                .add_enabled(!self.back.is_empty(), egui::Button::new("Back"))
+                .add_enabled(!app.back.is_empty(), egui::Button::new("Back"))
                 .clicked()
-                && let Some(page) = self.back.pop()
+                && let Some(page) = app.back.pop()
             {
-                self.page = page;
-                self.filter.clear();
+                app.page = page;
+                app.filter.clear();
             }
             let search = ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
+                egui::TextEdit::singleline(&mut app.filter)
                     .hint_text("Search local music")
-                    .desired_width((ui.available_width() - 230.0).max(120.0)),
+                    .desired_width(if cfg!(target_os = "android") {
+                        ui.available_width()
+                    } else {
+                        (ui.available_width() - 230.0).max(120.0)
+                    }),
             );
-            if search.changed() && matches!(self.page, Page::Settings | Page::Charts) {
-                self.back
-                    .push(std::mem::replace(&mut self.page, Page::Songs));
+            if search.changed() && matches!(app.page, Page::Settings | Page::Charts) {
+                app.back.push(std::mem::replace(&mut app.page, Page::Songs));
             }
             if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::F)) {
                 search.request_focus();
             }
-            let enabled = self.work.is_none();
+        };
+        let add_music = |ui: &mut Ui, app: &mut Self| {
+            let enabled = app.work.is_none();
             if ui
                 .add_enabled(enabled, egui::Button::new("Add folder"))
                 .clicked()
             {
-                self.browse_music(true);
+                app.browse_music(true);
             }
             if ui
                 .add_enabled(enabled, egui::Button::new("Add files"))
                 .clicked()
             {
-                self.browse_music(false);
+                app.browse_music(false);
             }
             if ui
                 .add_enabled(
-                    enabled && !self.library.folders.is_empty(),
+                    enabled && !app.library.folders.is_empty(),
                     egui::Button::new("Rescan"),
                 )
                 .clicked()
             {
-                self.scan(self.library.folders.iter().cloned().collect(), false);
+                app.scan(app.library.folders.iter().cloned().collect(), false);
             }
-        });
+        };
+        if cfg!(target_os = "android") {
+            ui.horizontal(|ui| search(ui, self));
+            ui.horizontal_wrapped(|ui| add_music(ui, self));
+        } else {
+            ui.horizontal(|ui| {
+                search(ui, self);
+                add_music(ui, self);
+            });
+        }
     }
 
     #[cfg(not(feature = "complete"))]
     fn player_bar(&mut self, ui: &mut Ui) {
+        let details = |ui: &mut Ui, app: &mut Self| {
+            if ui.selectable_label(app.show_queue, "Queue").clicked() {
+                app.show_queue = !app.show_queue;
+                app.show_lyrics = false;
+                app.mobile_menu = false;
+            }
+            if ui.selectable_label(app.show_lyrics, "Lyrics").clicked() {
+                app.show_lyrics = !app.show_lyrics;
+                app.show_queue = false;
+                app.mobile_menu = false;
+            }
+            if ui
+                .add(egui::Slider::new(&mut app.library.volume, 0.0..=1.0).show_value(false))
+                .on_hover_text("Volume")
+                .changed()
+            {
+                app.player.volume(app.library.volume);
+                app.publish_playback(false);
+                app.dirty = true;
+            }
+        };
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(self.queue.current.is_some(), egui::Button::new("Previous"))
@@ -1415,26 +1504,13 @@ impl App {
                 self.queue.repeat = self.queue.repeat.next();
                 self.dirty = true;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.selectable_label(self.show_queue, "Queue").clicked() {
-                    self.show_queue = !self.show_queue;
-                    self.show_lyrics = false;
-                }
-                if ui.selectable_label(self.show_lyrics, "Lyrics").clicked() {
-                    self.show_lyrics = !self.show_lyrics;
-                    self.show_queue = false;
-                }
-                if ui
-                    .add(egui::Slider::new(&mut self.library.volume, 0.0..=1.0).show_value(false))
-                    .on_hover_text("Volume")
-                    .changed()
-                {
-                    self.player.volume(self.library.volume);
-                    self.publish_playback(false);
-                    self.dirty = true;
-                }
-            });
+            if !cfg!(target_os = "android") {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| details(ui, self));
+            }
         });
+        if cfg!(target_os = "android") {
+            ui.horizontal(|ui| details(ui, self));
+        }
         ui.horizontal(|ui| {
             let title = self
                 .queue
@@ -1443,7 +1519,14 @@ impl App {
                 .and_then(|path| self.library.tracks.get(path))
                 .map_or("Nothing playing", |track| track.title.as_str());
             ui.add_sized(
-                [185.0, 22.0],
+                [
+                    if cfg!(target_os = "android") {
+                        (ui.available_width() - 185.0).clamp(48.0, 185.0)
+                    } else {
+                        185.0
+                    },
+                    22.0,
+                ],
                 egui::Label::new(RichText::new(title).strong()).truncate(),
             );
             let duration = self.player.duration.unwrap_or_default();
@@ -1945,7 +2028,11 @@ impl App {
         if ui
             .checkbox(
                 &mut self.library.share_playback,
-                "Share playback with the desktop",
+                if cfg!(target_os = "android") {
+                    "Share playback with Android"
+                } else {
+                    "Share playback with the desktop"
+                },
             )
             .changed()
         {
@@ -1953,7 +2040,11 @@ impl App {
             self.dirty = true;
             self.save();
         }
-        ui.label("Lets local media controls and third-party players see the current track through the operating system.");
+        ui.label(if cfg!(target_os = "android") {
+            "Shows playback controls in Android and keeps the queue running when the screen is off."
+        } else {
+            "Lets local media controls and third-party players see the current track through the operating system."
+        });
     }
 
     #[cfg(not(feature = "complete"))]
@@ -2006,6 +2097,24 @@ impl App {
     fn storage_settings(&mut self, ui: &mut Ui) {
         ui.separator();
         ui.heading("Music folders");
+        if cfg!(target_os = "android") {
+            ui.label("Imported music is stored privately on this device. Rescan refreshes the selected folders.");
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(self.work.is_none(), |ui| {
+                    if ui.button("Add music folder").clicked() {
+                        self.browse_music(true);
+                    }
+                    if ui.button("Add files").clicked() {
+                        self.browse_music(false);
+                    }
+                    if ui.button("Rescan").clicked() && !self.library.folders.is_empty() {
+                        self.scan(self.library.folders.iter().cloned().collect(), false);
+                    }
+                });
+            });
+            self.folder_rows(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.manual_path)
@@ -2065,12 +2174,31 @@ impl App {
         let mut open = None;
         for folder in &self.library.folders {
             ui.horizontal(|ui| {
+                let name = if cfg!(target_os = "android") {
+                    folder
+                        .file_name()
+                        .unwrap_or(folder.as_os_str())
+                        .to_string_lossy()
+                } else {
+                    folder.to_string_lossy()
+                };
                 #[cfg(feature = "complete")]
-                if ui.button(folder.display().to_string()).clicked() {
+                if ui
+                    .add(if cfg!(target_os = "android") {
+                        egui::Button::new(name).truncate()
+                    } else {
+                        egui::Button::new(name)
+                    })
+                    .clicked()
+                {
                     open = Some(folder.clone());
                 }
                 #[cfg(not(feature = "complete"))]
-                ui.label(folder.display().to_string());
+                ui.add(if cfg!(target_os = "android") {
+                    egui::Label::new(name).truncate()
+                } else {
+                    egui::Label::new(name)
+                });
                 if ui
                     .add_enabled(self.work.is_none(), egui::Button::new("Remove"))
                     .clicked()
@@ -2103,9 +2231,12 @@ impl App {
     fn converter_settings(&mut self, ui: &mut Ui) {
         ui.separator();
         ui.heading("Audio Converter");
+        #[cfg(not(target_os = "android"))]
         ui.label("Requires FFmpeg. The original files are kept.");
-        #[cfg(feature = "complete")]
-        ui.horizontal(|ui| {
+        #[cfg(target_os = "android")]
+        ui.label("Converts on this device. The original files are kept.");
+        #[cfg(any(feature = "complete", target_os = "android"))]
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     self.work.is_none(),
@@ -2114,8 +2245,11 @@ impl App {
                 .clicked()
             {
                 self.job(|| {
-                    Ok(rfd::FileDialog::new()
-                        .pick_files()
+                    #[cfg(not(target_os = "android"))]
+                    let extensions = &[];
+                    #[cfg(target_os = "android")]
+                    let extensions = file_dialog::AUDIO;
+                    Ok(file_dialog::files("Audio", extensions, true)?
                         .map_or(Job::Cancelled, Job::ConverterFiles))
                 });
             }
@@ -2127,19 +2261,33 @@ impl App {
                 .clicked()
             {
                 self.job(|| {
-                    Ok(rfd::FileDialog::new()
-                        .pick_folder()
-                        .map_or(Job::Cancelled, Job::ConverterFolder))
+                    Ok(file_dialog::output_folder()?.map_or(Job::Cancelled, Job::ConverterFolder))
                 });
             }
         });
-        ui.add(
-            egui::TextEdit::multiline(&mut self.convert_paths)
-                .hint_text("Audio paths, one per line")
-                .desired_rows(3),
-        );
+        if cfg!(target_os = "android") {
+            ui.label(format!(
+                "{} files selected",
+                self.convert_paths.lines().count()
+            ));
+            ui.label(if self.output_path.is_empty() {
+                "Choose an output folder."
+            } else {
+                "Output folder selected."
+            });
+        } else {
+            ui.add(
+                egui::TextEdit::multiline(&mut self.convert_paths)
+                    .hint_text("Audio paths, one per line")
+                    .desired_rows(3),
+            );
+        }
         ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.output_path).hint_text("Output folder"));
+            if !cfg!(target_os = "android") {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.output_path).hint_text("Output folder"),
+                );
+            }
             egui::ComboBox::from_id_salt("conversion-format")
                 .selected_text(self.format.extension())
                 .show_ui(ui, |ui| {
@@ -2196,7 +2344,12 @@ impl App {
             .id(Id::new("collection-dialog"))
             .open(&mut open)
             .collapsible(false)
-            .default_width(420.0)
+            .default_width(if cfg!(target_os = "android") {
+                (ctx.content_rect().width() - 20.0).min(420.0)
+            } else {
+                420.0
+            })
+            .vscroll(cfg!(target_os = "android"))
             .show(ctx, |ui| match &mut dialog {
                 Dialog::AddToPlaylist(files, name) => {
                     ui.label(format!("{} tracks", files.len()));
@@ -2333,7 +2486,7 @@ impl App {
 }
 
 impl eframe::App for App {
-    #[cfg(feature = "complete")]
+    #[cfg(any(feature = "complete", target_os = "android"))]
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         visuals.panel_fill.to_normalized_gamma_f32()
     }
@@ -2341,6 +2494,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         #[cfg(feature = "complete")]
         self.check_file_requests();
+        #[cfg(not(target_os = "android"))]
         self.tick();
         let dropped: Vec<_> = ctx.input(|input| {
             input
@@ -2356,30 +2510,59 @@ impl eframe::App for App {
         #[cfg(not(feature = "complete"))]
         {
             let frame = Frame::new()
-                .inner_margin(14)
+                .inner_margin(if cfg!(target_os = "android") { 10 } else { 14 })
                 .fill(ctx.style().visuals.panel_fill);
+            if cfg!(target_os = "android") {
+                egui::TopBottomPanel::top("library-toggle")
+                    .frame(frame)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            let label = if self.mobile_menu {
+                                "Close library menu"
+                            } else {
+                                "Library"
+                            };
+                            if ui.button(label).clicked() {
+                                self.mobile_menu = !self.mobile_menu;
+                                self.show_queue = false;
+                                self.show_lyrics = false;
+                            }
+                            ui.strong("wdvx Lite");
+                        });
+                    });
+            }
             egui::TopBottomPanel::bottom("player")
                 .frame(frame)
                 .show(ctx, |ui| self.player_bar(ui));
-            egui::SidePanel::left("library")
-                .frame(frame)
-                .exact_width(171.0)
-                .show(ctx, |ui| self.sidebar(ui));
-            if self.show_queue || self.show_lyrics {
-                egui::SidePanel::right("details")
+            if !cfg!(target_os = "android") {
+                egui::SidePanel::left("library")
                     .frame(frame)
-                    .default_width(245.0)
-                    .show(ctx, |ui| {
-                        if self.show_queue {
-                            self.queue_panel(ui);
-                        } else {
-                            self.lyrics_panel(ui);
-                        }
-                    });
+                    .exact_width(171.0)
+                    .show(ctx, |ui| self.sidebar(ui));
+                if self.show_queue || self.show_lyrics {
+                    egui::SidePanel::right("details")
+                        .frame(frame)
+                        .default_width(245.0)
+                        .show(ctx, |ui| {
+                            if self.show_queue {
+                                self.queue_panel(ui);
+                            } else {
+                                self.lyrics_panel(ui);
+                            }
+                        });
+                }
             }
-            egui::CentralPanel::default()
-                .frame(frame)
-                .show(ctx, |ui| self.content(ui));
+            egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                if cfg!(target_os = "android") && self.mobile_menu {
+                    self.sidebar(ui);
+                } else if cfg!(target_os = "android") && self.show_queue {
+                    self.queue_panel(ui);
+                } else if cfg!(target_os = "android") && self.show_lyrics {
+                    self.lyrics_panel(ui);
+                } else {
+                    self.content(ui);
+                }
+            });
         }
         #[cfg(feature = "complete")]
         self.draw_classic(ctx);

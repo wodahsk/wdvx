@@ -1,8 +1,8 @@
 <div align="center">
   <img src="assets/wdvx-banner.svg" width="1000" alt="wdvx — Your music, your rhythm">
   <h1>wdvx</h1>
-  <p><strong>Offline music for Linux and Windows, built in Rust.</strong></p>
-  <p><a href="https://github.com/wodahsk/wdvx/releases/latest">Download</a> · <a href="rust/README.md">Desktop guide</a> · <a href="LICENSE">License</a></p>
+  <p><strong>Offline music for Linux, Windows, and Android, built in Rust.</strong></p>
+  <p><a href="https://github.com/wodahsk/wdvx/releases/latest">Download</a> · <a href="rust/README.md">User guide</a> · <a href="LICENSE">License</a></p>
 </div>
 
 wdvx plays music from your own folders without an account or Internet connection. It has local search, automatic and custom albums, playlists with covers, a priority queue, embedded and sidecar lyrics, listening history, and Charts.
@@ -14,11 +14,11 @@ wdvx plays music from your own folders without an account or Internet connection
 | **Complete** (`wdvx-…`) | The classic desktop layout, glass mini player, full player, equalizer, sleep timer, appearance controls, and player editor. |
 | **Lite** (`wdvx-lite-…`) | The local library and playback tools in a simpler interface for low-power machines. |
 
-Both editions are available for **Linux x64**, **Linux ARM64** (including 64-bit Raspberry Pi OS), and **Windows x64**. Extract the archive and run the executable. See the [desktop guide](rust/README.md) for Linux audio dependencies and details of the converter, media controls, and data storage.
+Both editions are available for **Linux x64**, **Linux ARM64** (including 64-bit Raspberry Pi OS), **Windows x64**, and **Android**. On desktop, extract the archive and run the executable. On Android 8.0 or later, install the APK on a 64-bit ARM or x86 device. See the [user guide](rust/README.md) for installation and storage details.
 
 ## Upgrading
 
-Rust is the desktop application from **v0.5.0** onward. In **Settings → Storage → Import wdvx 0.4.2**, you can import your local library, playlists, and listening data without modifying the Java profile. Existing Rust profiles can be opened directly. The last Java packages and their source are still available at [v0.4.2](https://github.com/wodahsk/wdvx/releases/tag/v0.4.2).
+Rust is the desktop application from **v0.5.0** onward. In **Settings → Storage → Import wdvx 0.4.2**, you can import your local library, playlists, and listening data without modifying the Java profile. Existing Rust desktop profiles can be opened directly.
 
 ## Build
 

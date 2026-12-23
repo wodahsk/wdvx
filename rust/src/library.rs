@@ -17,6 +17,7 @@ use walkdir::WalkDir;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+#[cfg(not(target_os = "android"))]
 pub fn data_root() -> PathBuf {
     std::env::var_os("WDVX_RUST_DATA_DIR")
         .map(PathBuf::from)
@@ -145,7 +146,7 @@ impl Default for Library {
             days: Default::default(),
             volume: 1.0,
             dark: !cfg!(feature = "complete"),
-            share_playback: false,
+            share_playback: cfg!(target_os = "android"),
             crossfade_enabled: false,
             crossfade_duration_ms: 5_000,
             automix_enabled: false,

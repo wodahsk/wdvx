@@ -1,4 +1,4 @@
-//! Opt-in local media controls: MPRIS on Linux and SMTC on Windows.
+//! Local media controls: MPRIS, SMTC, and Android's media session.
 
 #[cfg(any(target_os = "linux", windows))]
 mod imp {
@@ -85,13 +85,120 @@ mod imp {
 #[cfg(any(target_os = "linux", windows))]
 pub use imp::Session;
 
+#[cfg(target_os = "android")]
+mod android {
+    use crate::{android, library::Track};
+    use jni::objects::JValue;
+    use souvlaki::{MediaControlEvent, MediaPosition};
+    use std::time::Duration;
+
+    pub struct Session;
+
+    fn enabled(value: bool) -> crate::library::Result<()> {
+        android::activity(|env, activity| {
+            env.call_method(
+                activity,
+                "enableMedia",
+                "(Z)V",
+                &[JValue::Bool(value.into())],
+            )?;
+            Ok(())
+        })
+    }
+
+    impl Session {
+        pub fn open(_: eframe::egui::Context, _: Option<isize>) -> Result<Self, String> {
+            enabled(true)
+                .map(|()| Self)
+                .map_err(|error| error.to_string())
+        }
+
+        pub fn event(&self) -> Option<MediaControlEvent> {
+            let command = android::activity(|env, activity| {
+                env.call_method(activity, "nextMediaCommand", "()J", &[])?
+                    .j()
+            })
+            .ok()?;
+            Some(match command {
+                1 => MediaControlEvent::Play,
+                2 => MediaControlEvent::Pause,
+                3 => MediaControlEvent::Next,
+                4 => MediaControlEvent::Previous,
+                5 => MediaControlEvent::Stop,
+                1_000_000.. => MediaControlEvent::SetPosition(MediaPosition(
+                    Duration::from_millis((command - 1_000_000) as u64),
+                )),
+                _ => return None,
+            })
+        }
+
+        pub fn track(&mut self, track: Option<&Track>, duration: Option<Duration>) {
+            if let Err(error) = android::activity(|env, activity| {
+                let title = env.new_string(track.map_or("", |track| &track.title))?;
+                let artist = env
+                    .new_string(track.map_or_else(String::new, |track| track.artists.join(", ")))?;
+                let album = env.new_string(track.map_or("", |track| &track.album))?;
+                let artwork = env.new_string(
+                    track
+                        .and_then(|track| track.artwork.as_deref())
+                        .map(|path| path.to_string_lossy())
+                        .unwrap_or_default(),
+                )?;
+                env.call_method(
+                    activity,
+                    "mediaTrack",
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
+                    &[
+                        JValue::Object(&title),
+                        JValue::Object(&artist),
+                        JValue::Object(&album),
+                        JValue::Object(&artwork),
+                        JValue::Long(duration.unwrap_or_default().as_millis() as i64),
+                    ],
+                )?;
+                Ok(())
+            }) {
+                android::report(error);
+            }
+        }
+
+        pub fn status(&mut self, status: Option<bool>, position: Duration) {
+            if let Err(error) = android::activity(|env, activity| {
+                env.call_method(
+                    activity,
+                    "mediaStatus",
+                    "(IJ)V",
+                    &[
+                        JValue::Int(status.map(i32::from).unwrap_or(-1)),
+                        JValue::Long(position.as_millis() as i64),
+                    ],
+                )?;
+                Ok(())
+            }) {
+                android::report(error);
+            }
+        }
+
+        pub fn volume(&mut self, _: f32) {}
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            let _ = enabled(false);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use android::Session;
+
 /// Non-Linux stub: desktop media-session sharing (MPRIS on Linux,
 /// SMTC on Windows) is not wired up yet, so opening a session fails
 /// gracefully and playback itself is unaffected.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 pub struct Session;
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
 impl Session {
     pub fn open(_context: eframe::egui::Context, _window: Option<isize>) -> Result<Self, String> {
         Err("Desktop media session sharing is not available on this platform yet".into())

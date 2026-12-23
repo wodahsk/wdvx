@@ -1,13 +1,17 @@
 //! File associations hand new paths to the process that owns the local library.
 
+#[cfg(any(not(target_os = "android"), test))]
 use crate::library::{Result, is_audio_path};
+#[cfg(any(not(target_os = "android"), test))]
+use std::io::Write;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+#[cfg(any(not(target_os = "android"), test))]
 pub fn send(profile: &Path, arguments: &[PathBuf]) -> Result<()> {
     let paths: Vec<_> = arguments
         .iter()

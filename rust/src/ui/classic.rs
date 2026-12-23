@@ -36,6 +36,9 @@ impl Category {
     ];
 
     fn label(self) -> &'static str {
+        if cfg!(target_os = "android") && self == Self::Desktop {
+            return "Android";
+        }
         Self::ITEMS
             .iter()
             .find(|(item, _)| *item == self)
@@ -149,6 +152,22 @@ impl App {
         self.classic.forward.clear();
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) fn close_player_overlay(&mut self) -> bool {
+        for open in [
+            &mut self.classic.timer,
+            &mut self.classic.equalizer,
+            &mut self.classic.editor,
+            &mut self.classic.full,
+        ] {
+            if *open {
+                *open = false;
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn check_file_requests(&mut self) {
         if self.work.is_none()
             && self
@@ -185,7 +204,7 @@ impl App {
                 |ui| {
                     ui.add(egui::Label::new(heading(&title, 32.0)).truncate());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match page {
-                        Page::Songs => {
+                        Page::Songs if !cfg!(target_os = "android") => {
                             if ui
                                 .add_enabled(
                                     self.work.is_none(),
@@ -206,6 +225,18 @@ impl App {
                     });
                 },
             );
+        }
+        if cfg!(target_os = "android") && page == Page::Songs {
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(self.work.is_none(), |ui| {
+                    if ui.button("Add music folder").clicked() {
+                        self.browse_music(true);
+                    }
+                    if ui.button("Add files").clicked() {
+                        self.browse_music(false);
+                    }
+                });
+            });
         }
         self.classic_collection_tools(ui, &page, &mut action);
         if detail {
@@ -508,9 +539,10 @@ impl App {
         action: &mut Option<Action>,
     ) {
         ui.add_space(12.0);
-        let size = (ui.available_width() * 0.46).min(240.0);
+        let mobile = cfg!(target_os = "android") && ui.available_width() < 600.0;
+        let size = (ui.available_width() * if mobile { 0.32 } else { 0.46 }).min(240.0);
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 34.0;
+            ui.spacing_mut().item_spacing.x = if mobile { 12.0 } else { 34.0 };
             let art = self.classic_cover(page);
             let corner = if matches!(page, Page::Artist(_)) {
                 size / 2.0
@@ -656,7 +688,7 @@ impl App {
                     }
                 });
             }
-        } else {
+        } else if !cfg!(target_os = "android") || *page != Page::Songs {
             let (bounds, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
             search_field(
@@ -696,7 +728,12 @@ impl App {
             _ => &[""],
         };
         let width = ui.available_width();
-        let columns = (((width + 18.0) / 198.0) as usize).max(1);
+        let tile = if cfg!(target_os = "android") {
+            166.0
+        } else {
+            198.0
+        };
+        let columns = (((width + 18.0) / tile) as usize).max(1);
         let size = ((width - 18.0 * (columns - 1) as f32) / columns as f32).max(1.0);
         let groups = self.view.groups.clone();
         if self.page == Page::Playlists {
@@ -923,14 +960,17 @@ impl App {
                             .layout(Layout::left_to_right(Align::Center)),
                     );
                     row.spacing_mut().item_spacing.x = 12.0;
-                    let (number, _) = row.allocate_exact_size(vec2(25.0, 28.0), Sense::hover());
-                    row.painter().text(
-                        number.left_center(),
-                        egui::Align2::LEFT_CENTER,
-                        (index + 1).to_string(),
-                        egui::FontId::proportional(12.0),
-                        row.visuals().weak_text_color(),
-                    );
+                    let compact = cfg!(target_os = "android") && rect.width() < 550.0;
+                    if !compact {
+                        let (number, _) = row.allocate_exact_size(vec2(25.0, 28.0), Sense::hover());
+                        row.painter().text(
+                            number.left_center(),
+                            egui::Align2::LEFT_CENTER,
+                            (index + 1).to_string(),
+                            egui::FontId::proportional(12.0),
+                            row.visuals().weak_text_color(),
+                        );
+                    }
                     draw_cover(
                         &mut self.artwork,
                         &mut row,
@@ -939,8 +979,14 @@ impl App {
                         12.0,
                     );
                     let text_width = (row.available_width()
-                        - if *page == Page::History { 286.0 } else { 171.0 })
-                    .max(80.0);
+                        - if compact {
+                            98.0
+                        } else if *page == Page::History {
+                            286.0
+                        } else {
+                            171.0
+                        })
+                    .max(56.0);
                     row.allocate_ui_with_layout(
                         vec2(text_width, 34.0),
                         Layout::top_down(Align::Min),
@@ -953,9 +999,26 @@ impl App {
                                 } else {
                                     ui.visuals().text_color()
                                 }))
+                                .selectable(
+                                    !cfg!(target_os = "android")
+                                        && ui.style().interaction.selectable_labels,
+                                )
                                 .truncate(),
                             );
-                            let artist = track.artists.join(", ");
+                            let mut artist = track.artists.join(", ");
+                            if compact
+                                && *page == Page::History
+                                && let Some(time) = self
+                                    .library
+                                    .history
+                                    .get(path)
+                                    .and_then(|time| DateTime::from_timestamp_millis(*time))
+                            {
+                                artist = format!(
+                                    "{artist} · {}",
+                                    time.with_timezone(&Local).format("%d %b %H:%M")
+                                );
+                            }
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(if artist.is_empty() {
@@ -966,11 +1029,15 @@ impl App {
                                     .weak()
                                     .size(12.0),
                                 )
+                                .selectable(
+                                    !cfg!(target_os = "android")
+                                        && ui.style().interaction.selectable_labels,
+                                )
                                 .truncate(),
                             );
                         },
                     );
-                    if *page == Page::History {
+                    if !compact && *page == Page::History {
                         let time = self
                             .library
                             .history
@@ -986,26 +1053,28 @@ impl App {
                             );
                         }
                     }
-                    row.painter().text(
-                        rect.right_center() - vec2(170.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        if track.duration_ms > 0 {
-                            timecode(Duration::from_millis(track.duration_ms))
-                        } else {
-                            "—".into()
-                        },
-                        egui::FontId::proportional(12.0),
-                        row.visuals().weak_text_color(),
-                    );
+                    if !compact {
+                        row.painter().text(
+                            rect.right_center() - vec2(170.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            if track.duration_ms > 0 {
+                                timecode(Duration::from_millis(track.duration_ms))
+                            } else {
+                                "—".into()
+                            },
+                            egui::FontId::proportional(12.0),
+                            row.visuals().weak_text_color(),
+                        );
+                    }
                     let button = |offset| {
                         Rect::from_center_size(
                             rect.right_center() - vec2(offset, 0.0),
-                            Vec2::splat(30.0),
+                            Vec2::splat(if compact { 44.0 } else { 30.0 }),
                         )
                     };
                     if icon_at(
                         &row,
-                        button(103.0),
+                        button(if compact { 67.0 } else { 103.0 }),
                         if favorite { "★" } else { glyph::FAVORITE },
                         17.0,
                         "Favourite song",
@@ -1015,15 +1084,16 @@ impl App {
                     {
                         *action = Some(Action::Favorite(item.clone()));
                     }
-                    if icon_at(
-                        &row,
-                        button(61.0),
-                        glyph::ADD_TO_PLAYLIST,
-                        18.0,
-                        "Add to Playlist…",
-                        true,
-                    )
-                    .clicked()
+                    if !compact
+                        && icon_at(
+                            &row,
+                            button(61.0),
+                            glyph::ADD_TO_PLAYLIST,
+                            18.0,
+                            "Add to Playlist…",
+                            true,
+                        )
+                        .clicked()
                     {
                         *action = Some(Action::AddToPlaylist(item.clone()));
                     }
@@ -1061,8 +1131,14 @@ impl App {
                             );
                         }
                     };
-                    let more =
-                        icon_at(&row, button(20.0), glyph::MORE, 19.0, "Track options", true);
+                    let more = icon_at(
+                        &row,
+                        button(if compact { 23.0 } else { 20.0 }),
+                        glyph::MORE,
+                        19.0,
+                        "Track options",
+                        true,
+                    );
                     egui::Popup::menu(&more).show(|ui| options(ui, action));
                     response.context_menu(|ui| options(ui, action));
                     if response.clicked() && action.is_none() {
@@ -1081,6 +1157,13 @@ impl App {
         } else {
             self.library.dark
         };
+        if cfg!(target_os = "android") {
+            self.context.set_theme(if dark {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+        }
         let mut style = (*self.context.style()).clone();
         let mut v = if dark {
             egui::Visuals::dark()
@@ -1156,6 +1239,9 @@ impl App {
         style.visuals = v;
         style.spacing.item_spacing = vec2(7.0, 6.0);
         style.spacing.button_padding = vec2(9.0, 4.0);
+        if cfg!(target_os = "android") {
+            style.spacing.interact_size.y = 34.0;
+        }
         style.animation_time = if self.library.offline.reduced_motion {
             0.0
         } else {
@@ -1254,6 +1340,48 @@ impl App {
         }
         let visuals = ctx.style().visuals.clone();
         let a = self.library.offline.appearance.clone();
+        if cfg!(target_os = "android") {
+            self.classic_phone(ctx, &visuals, &a);
+        } else {
+            self.classic_desktop(ctx, &visuals, &a);
+        }
+        if self.classic.editor {
+            self.editor(ctx);
+        }
+        if self.classic.equalizer {
+            self.equalizer_dialog(ctx);
+        }
+        if self.classic.timer {
+            self.timer_dialog(ctx);
+        }
+        if !self.message.is_empty() || self.work.is_some() {
+            egui::Area::new(Id::new("feedback"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -80.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(340.0);
+                    Frame::popup(ui.style()).show(ui, |ui| {
+                        if self.work.is_some() {
+                            ui.spinner();
+                        }
+                        if !self.message.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(&self.message);
+                                if ui.small_button("Dismiss").clicked() {
+                                    self.message.clear();
+                                }
+                            });
+                        }
+                    });
+                });
+        }
+    }
+
+    fn classic_desktop(
+        &mut self,
+        ctx: &Context,
+        visuals: &egui::Visuals,
+        a: &crate::preferences::Appearance,
+    ) {
         let width = ctx.content_rect().width();
         let sidebar = if (a.sidebar_width - 260.0).abs() < f32::EPSILON {
             if width < 1100.0 { 200.0 } else { 246.0 }
@@ -1310,16 +1438,7 @@ impl App {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(argb(0xff1c1c1e)))
                 .show(ctx, |ui| {
-                    let mut player_visuals = if visuals.dark_mode {
-                        visuals.clone()
-                    } else {
-                        egui::Visuals::dark()
-                    };
-                    player_visuals.hyperlink_color = ui.visuals().hyperlink_color;
-                    player_visuals.selection = ui.visuals().selection;
-                    player_visuals.override_text_color = Some(Color32::WHITE);
-                    player_visuals.weak_text_color = Some(argb(0xffb7b5b9));
-                    *ui.visuals_mut() = player_visuals;
+                    self.expanded_visuals(ui, visuals);
                     self.expanded(ui, false);
                 });
         } else {
@@ -1385,65 +1504,12 @@ impl App {
             let width = (lane - 2.0 * gutter).max(1.0);
             let mini_width = (width - 24.0).max(420.0).min(width).min(668.0);
             let mini_x = handle_rect.left() + sidebar + (lane - mini_width) / 2.0;
-            egui::Area::new(Id::new("floating-player"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(pos2(mini_x, handle_rect.bottom() - 74.0))
-                .show(ctx, |ui| {
-                    let (area, _) = ui.allocate_exact_size(vec2(mini_width, 56.0), Sense::hover());
-                    let shadow = Shadow {
-                        offset: [0, 12],
-                        blur: 18,
-                        spread: 1,
-                        color: Color32::from_black_alpha(77),
-                    };
-                    // Paint outside the pill so the glass samples the workspace, not its own shadow.
-                    let screen = ui.ctx().content_rect();
-                    for clip in [
-                        Rect::from_min_max(screen.min, pos2(area.left(), screen.bottom())),
-                        Rect::from_min_max(pos2(area.right(), screen.top()), screen.max),
-                        Rect::from_min_max(
-                            pos2(area.left(), area.bottom()),
-                            pos2(area.right(), screen.bottom()),
-                        ),
-                    ] {
-                        ui.painter()
-                            .with_clip_rect(clip)
-                            .add(shadow.as_shape(area, CornerRadius::same(28)));
-                    }
-                    self.classic
-                        .glass
-                        .draw(ui, area, &a, ui.visuals().faint_bg_color, 28.0);
-                    self.classic_mini(ui, area);
-                });
-        }
-        if self.classic.editor {
-            self.editor(ctx);
-        }
-        if self.classic.equalizer {
-            self.equalizer_dialog(ctx);
-        }
-        if self.classic.timer {
-            self.timer_dialog(ctx);
-        }
-        if !self.message.is_empty() || self.work.is_some() {
-            egui::Area::new(Id::new("feedback"))
-                .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -80.0])
-                .show(ctx, |ui| {
-                    ui.set_max_width(340.0);
-                    Frame::popup(ui.style()).show(ui, |ui| {
-                        if self.work.is_some() {
-                            ui.spinner();
-                        }
-                        if !self.message.is_empty() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(&self.message);
-                                if ui.small_button("Dismiss").clicked() {
-                                    self.message.clear();
-                                }
-                            });
-                        }
-                    });
-                });
+            self.floating_player(
+                ctx,
+                a,
+                pos2(mini_x, handle_rect.bottom() - 74.0),
+                mini_width,
+            );
         }
         let edge = ctx.content_rect().max - vec2(13.0, 13.0);
         egui::Area::new(Id::new("window-resize-grip"))
@@ -1460,6 +1526,152 @@ impl App {
                     ));
                 }
             });
+    }
+
+    fn floating_player(
+        &mut self,
+        ctx: &Context,
+        a: &crate::preferences::Appearance,
+        base: egui::Pos2,
+        width: f32,
+    ) {
+        egui::Area::new(Id::new("floating-player"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(base)
+            .show(ctx, |ui| {
+                let (area, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
+                let shadow = Shadow {
+                    offset: [0, 12],
+                    blur: 18,
+                    spread: 1,
+                    color: Color32::from_black_alpha(77),
+                };
+                // Paint outside the pill so the glass samples the workspace, not its own shadow.
+                let screen = ui.ctx().content_rect();
+                for clip in [
+                    Rect::from_min_max(screen.min, pos2(area.left(), screen.bottom())),
+                    Rect::from_min_max(pos2(area.right(), screen.top()), screen.max),
+                    Rect::from_min_max(
+                        pos2(area.left(), area.bottom()),
+                        pos2(area.right(), screen.bottom()),
+                    ),
+                ] {
+                    ui.painter()
+                        .with_clip_rect(clip)
+                        .add(shadow.as_shape(area, CornerRadius::same(28)));
+                }
+                self.classic
+                    .glass
+                    .draw(ui, area, a, ui.visuals().faint_bg_color, 28.0);
+                self.classic_mini(ui, area);
+            });
+    }
+
+    fn classic_phone(
+        &mut self,
+        ctx: &Context,
+        visuals: &egui::Visuals,
+        a: &crate::preferences::Appearance,
+    ) {
+        egui::TopBottomPanel::top("titlebar")
+            .exact_height(56.0)
+            .frame(Frame::new().fill(visuals.panel_fill))
+            .show(ctx, |ui| {
+                let (bounds, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+                let button =
+                    |x| Rect::from_center_size(pos2(x, bounds.center().y), Vec2::splat(44.0));
+                let (glyph, label) = if self.mobile_menu {
+                    (glyph::CLOSE, "Close library menu")
+                } else {
+                    (glyph::QUEUE, "Library menu")
+                };
+                if icon_at(ui, button(bounds.left() + 24.0), glyph, 21.0, label, true).clicked() {
+                    self.mobile_menu = !self.mobile_menu;
+                    self.classic.full = false;
+                    self.show_queue = false;
+                    self.show_lyrics = false;
+                }
+                let search =
+                    Rect::from_min_max(bounds.min + vec2(52.0, 9.0), bounds.max - vec2(52.0, 9.0));
+                self.toolbar_search(ui, search);
+                if icon_at(
+                    ui,
+                    button(bounds.right() - 24.0),
+                    glyph::SETTINGS,
+                    20.0,
+                    "Settings",
+                    true,
+                )
+                .clicked()
+                {
+                    self.classic.full = false;
+                    self.show_queue = false;
+                    self.show_lyrics = false;
+                    self.go(Page::Settings);
+                }
+            });
+
+        let show_mini = !self.classic.full
+            && !self.mobile_menu
+            && (!ctx.wants_keyboard_input() || ctx.content_rect().height() >= 430.0);
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(
+                if self.classic.full && !self.show_queue && !self.show_lyrics {
+                    argb(0xff1c1c1e)
+                } else {
+                    visuals.panel_fill
+                },
+            ))
+            .show(ctx, |ui| {
+                if self.mobile_menu {
+                    self.classic_sidebar(ui);
+                } else if self.classic.full && !self.show_queue && !self.show_lyrics {
+                    self.expanded_visuals(ui, visuals);
+                    self.expanded(ui, false);
+                } else {
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(ui.max_rect().shrink(14.0)),
+                        |ui| {
+                            if self.show_queue {
+                                self.classic_queue(ui);
+                            } else if self.show_lyrics {
+                                self.classic_lyrics(ui);
+                            } else if self.page == Page::Settings {
+                                if show_mini {
+                                    ui.set_max_height((ui.available_height() - 64.0).max(80.0));
+                                }
+                                self.classic_settings(ui);
+                            } else {
+                                self.classic_content(ui);
+                            }
+                        },
+                    );
+                }
+            });
+        if show_mini {
+            let screen = ctx.content_rect();
+            let width = (screen.width() - 24.0).clamp(1.0, 668.0);
+            self.floating_player(
+                ctx,
+                a,
+                pos2(screen.center().x - width / 2.0, screen.bottom() - 66.0),
+                width,
+            );
+        }
+    }
+
+    fn expanded_visuals(&self, ui: &mut Ui, visuals: &egui::Visuals) {
+        let mut player_visuals = if visuals.dark_mode {
+            visuals.clone()
+        } else {
+            egui::Visuals::dark()
+        };
+        player_visuals.hyperlink_color = ui.visuals().hyperlink_color;
+        player_visuals.selection = ui.visuals().selection;
+        player_visuals.override_text_color = Some(Color32::WHITE);
+        player_visuals.weak_text_color = Some(argb(0xffb7b5b9));
+        *ui.visuals_mut() = player_visuals;
     }
 
     fn wordmark(&mut self, ui: &Ui, bounds: Rect) {
@@ -1620,24 +1832,7 @@ impl App {
             self.classic.full = false;
             self.filter.clear();
         }
-        let search = search_field(
-            ui,
-            row(120.0 + flex, 8.0 * flex, 34.0),
-            &mut self.classic.search,
-            "Search local music",
-            true,
-        );
-        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::F)) {
-            search.request_focus();
-        }
-        if search.changed() {
-            self.classic.full = false;
-            self.go(Page::Search);
-            self.filter.clone_from(&self.classic.search);
-        }
-        if search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-            self.submit_search();
-        }
+        self.toolbar_search(ui, row(120.0 + flex, 8.0 * flex, 34.0));
         if icon_at(
             ui,
             row(144.0 + 10.0 * flex, 32.0, 34.0),
@@ -1651,6 +1846,31 @@ impl App {
             self.scan(self.library.folders.iter().cloned().collect(), false);
         }
         window_buttons(ui, row(bounds.width() - 102.0, 86.0, 30.0));
+    }
+
+    fn toolbar_search(&mut self, ui: &mut Ui, bounds: Rect) {
+        let search = search_field(
+            ui,
+            bounds,
+            &mut self.classic.search,
+            "Search local music",
+            true,
+        );
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, Key::F)) {
+            search.request_focus();
+        }
+        if search.changed() {
+            self.classic.full = false;
+            if cfg!(target_os = "android") {
+                self.show_queue = false;
+                self.show_lyrics = false;
+            }
+            self.go(Page::Search);
+            self.filter.clone_from(&self.classic.search);
+        }
+        if search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+            self.submit_search();
+        }
     }
 
     fn submit_search(&mut self) {
@@ -1669,10 +1889,13 @@ impl App {
 
     fn classic_mini(&mut self, ui: &mut Ui, area: Rect) {
         let glass = self.library.offline.appearance.glass_enabled;
-        let tint = ui
-            .visuals()
-            .faint_bg_color
-            .gamma_multiply(if glass { 0.10 } else { 1.0 });
+        let tint = ui.visuals().faint_bg_color.gamma_multiply(if !glass {
+            1.0
+        } else if cfg!(target_os = "android") {
+            0.58
+        } else {
+            0.10
+        });
         ui.painter().rect(
             area,
             28,
@@ -1680,12 +1903,30 @@ impl App {
             Stroke::new(0.7_f32, Color32::from_white_alpha(102)),
             StrokeKind::Inside,
         );
-        let narrow = area.width() < 500.0;
-        let controls_width = if narrow { 90.0 } else { 150.0 };
-        let controls = Rect::from_min_size(area.min + vec2(10.0, 4.0), vec2(controls_width, 48.0));
+        let mobile = cfg!(target_os = "android");
+        let narrow = mobile || area.width() < 500.0;
+        let controls_width = if mobile {
+            126.0
+        } else if narrow {
+            90.0
+        } else {
+            150.0
+        };
+        let controls_x = if mobile {
+            area.right() - controls_width - 10.0
+        } else {
+            area.left() + 10.0
+        };
+        let controls = Rect::from_min_size(
+            pos2(controls_x, area.top() + 4.0),
+            vec2(controls_width, 48.0),
+        );
         self.transport(ui, controls, true, narrow);
-        let left = controls.right() + 10.0;
-        let right = area.right() - 164.0;
+        let (left, right) = if mobile {
+            (area.left() + 14.0, controls.left() - 6.0)
+        } else {
+            (controls.right() + 10.0, area.right() - 164.0)
+        };
         let track = self
             .queue
             .current
@@ -1723,8 +1964,16 @@ impl App {
         text.min.y += 3.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add(egui::Label::new(semibold(title, 12.0)).truncate());
-            ui.add(egui::Label::new(RichText::new(artist).size(10.0).weak()).truncate());
+            ui.add(
+                egui::Label::new(semibold(title, 12.0))
+                    .selectable(!mobile && ui.style().interaction.selectable_labels)
+                    .truncate(),
+            );
+            ui.add(
+                egui::Label::new(RichText::new(artist).size(10.0).weak())
+                    .selectable(!mobile && ui.style().interaction.selectable_labels)
+                    .truncate(),
+            );
         });
         let seek = Rect::from_min_max(
             pos2(left, area.top() + 39.0),
@@ -1733,6 +1982,9 @@ impl App {
         ui.scope_builder(egui::UiBuilder::new().max_rect(seek), |ui| {
             self.seek_bar(ui, true)
         });
+        if mobile {
+            return;
+        }
         let button = |inset, width| {
             Rect::from_center_size(area.right_center() - vec2(inset, 0.0), vec2(width, 34.0))
         };
@@ -2017,8 +2269,11 @@ impl App {
 
     fn expanded(&mut self, ui: &mut Ui, preview: bool) {
         let (bounds, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        let mobile = cfg!(target_os = "android") && bounds.width() < 700.0;
         let layout_rect = if preview {
             bounds.shrink(14.0)
+        } else if mobile {
+            Rect::from_min_max(bounds.min + vec2(16.0, 60.0), bounds.max - vec2(16.0, 10.0))
         } else {
             Rect::from_min_max(bounds.min + vec2(40.0, 70.0), bounds.max - vec2(40.0, 16.0))
         };
@@ -2034,7 +2289,7 @@ impl App {
                 |x| Rect::from_center_size(pos2(x, bounds.top() + 34.0), Vec2::splat(40.0));
             if icon_at(
                 ui,
-                header_button(bounds.left() + 60.0),
+                header_button(bounds.left() + if mobile { 34.0 } else { 60.0 }),
                 glyph::COLLAPSE,
                 27.0,
                 "Collapse player",
@@ -2046,8 +2301,8 @@ impl App {
             }
             self.panel_buttons(
                 ui,
-                header_button(bounds.right() - 184.0),
-                header_button(bounds.right() - 144.0),
+                header_button(bounds.right() - if mobile { 80.0 } else { 184.0 }),
+                header_button(bounds.right() - if mobile { 34.0 } else { 144.0 }),
                 23.0,
             );
         }
@@ -2060,6 +2315,11 @@ impl App {
             (bounds.width() * 0.43)
                 .min(bounds.height() * 0.74)
                 .min(600.0)
+        } else if mobile {
+            (bounds.height() - 300.0)
+                .max(160.0)
+                .min(layout_rect.width())
+                .min(430.0)
         } else {
             (bounds.height() - 320.0)
                 .max(180.0)
@@ -2340,7 +2600,7 @@ impl App {
                     ui.label(heading("Settings", 34.0));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         egui::ComboBox::from_id_salt("settings-category").width(96.0).selected_text(self.classic.category.label()).show_ui(ui, |ui| {
-                            for (choice, label) in Category::ITEMS { ui.selectable_value(&mut self.classic.category, choice, label); }
+                            for (choice, _) in Category::ITEMS { ui.selectable_value(&mut self.classic.category, choice, choice.label()); }
                         });
                     });
                 });
@@ -2640,10 +2900,7 @@ impl App {
         if import {
             let dir = self.dir.join("fonts");
             self.job(move || {
-                let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Fonts", &["ttf", "otf"])
-                    .pick_file()
-                else {
+                let Some(path) = file_dialog::file("Fonts", &["ttf", "otf"])? else {
                     return Ok(Job::Cancelled);
                 };
                 let mut bytes = Vec::new();
@@ -2670,13 +2927,18 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .collapsible(false)
             .open(&mut open)
-            .default_width(555.0)
+            .default_width(if cfg!(target_os = "android") {
+                (ctx.content_rect().width() - 22.0).min(555.0)
+            } else {
+                555.0
+            })
+            .vscroll(cfg!(target_os = "android"))
             .show(ctx, |ui| {
                 let profile = &mut self.library.offline.equalizer;
                 changed |= ui
                     .checkbox(&mut profile.enabled, "Enable equalizer")
                     .changed();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (label, gains) in [
                         ("Flat", [0.0; 10]),
                         (
@@ -2706,7 +2968,7 @@ impl App {
                 changed |= ui
                     .add(egui::Slider::new(&mut profile.preamp, -20.0..=12.0).text("Preamp (dB)"))
                     .changed();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (frequency, gain) in crate::equalizer::FREQUENCIES
                         .into_iter()
                         .zip(&mut profile.gains)
@@ -2789,39 +3051,77 @@ impl App {
         let mut changed = false;
         let mut asset = None;
         let mut archive = None;
-        let size = (ctx.content_rect().size() - vec2(56.0, 72.0)).min(vec2(1160.0, 722.0));
+        let compact = cfg!(target_os = "android") && ctx.content_rect().width() < 700.0;
+        let margin = if compact {
+            vec2(22.0, 46.0)
+        } else {
+            vec2(56.0, 72.0)
+        };
+        let size = (ctx.content_rect().size() - margin)
+            .max(vec2(120.0, 120.0))
+            .min(vec2(1160.0, 722.0));
         egui::Window::new("Customize player")
             .open(&mut open)
             .fixed_size(size)
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                let header = |ui: &mut Ui| {
                     style::segments(
                         ui,
                         &mut self.classic.wide_sticker,
                         &[(false, "Portrait"), (true, "Landscape")],
                         argb(self.library.offline.appearance.accent_argb),
                     );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let archive_actions = |ui: &mut Ui| {
                         if ui.button("Export preset").clicked() {
                             archive = Some(true);
                         }
                         if ui.button("Import preset").clicked() {
                             archive = Some(false);
                         }
-                    });
-                });
+                    };
+                    if compact {
+                        ui.horizontal_wrapped(archive_actions);
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), archive_actions);
+                    }
+                };
+                let header_height = if compact {
+                    ui.vertical(header).response.rect.height() + 9.0
+                } else {
+                    ui.horizontal(header);
+                    46.0
+                };
                 ui.add_space(9.0);
-                let (body, _) = ui.allocate_exact_size(vec2(size.x, size.y - 46.0), Sense::hover());
+                let (body, _) = ui.allocate_exact_size(
+                    vec2(size.x, (size.y - header_height).max(80.0)),
+                    Sense::hover(),
+                );
                 let sidebar_width = (body.width() * 0.40).min(328.0);
-                let left = Rect::from_min_max(body.min, body.max - vec2(sidebar_width + 22.0, 0.0));
+                let (left, controls) = if compact {
+                    let preview_bottom = body.top() + body.height() * 0.53;
+                    (
+                        Rect::from_min_max(body.min, pos2(body.right(), preview_bottom)),
+                        Rect::from_min_max(pos2(body.left(), preview_bottom + 9.0), body.max),
+                    )
+                } else {
+                    (
+                        Rect::from_min_max(body.min, body.max - vec2(sidebar_width + 22.0, 0.0)),
+                        Rect::from_min_max(
+                            pos2(body.right() - sidebar_width, body.top()),
+                            body.max,
+                        ),
+                    )
+                };
                 let aspect = if self.classic.wide_sticker {
                     1.60
                 } else {
                     0.68
                 };
-                let height = (left.height() - 41.0).min((left.width() - 18.0) / aspect);
+                let height = (left.height() - 41.0)
+                    .min((left.width() - 18.0) / aspect)
+                    .max(16.0);
                 let preview = Rect::from_center_size(
                     left.center() - vec2(0.0, 18.0),
                     vec2(height * aspect, height),
@@ -2840,12 +3140,14 @@ impl App {
                 ui.painter().text(
                     left.left_bottom() + vec2(12.0, -12.0),
                     egui::Align2::LEFT_BOTTOM,
-                    "Live player · drag a sticker to place it. Changes save automatically.",
+                    if compact {
+                        "Live player · drag a sticker to place it"
+                    } else {
+                        "Live player · drag a sticker to place it. Changes save automatically."
+                    },
                     egui::FontId::proportional(12.0),
                     ui.visuals().weak_text_color(),
                 );
-                let controls =
-                    Rect::from_min_max(pos2(body.right() - sidebar_width, body.top()), body.max);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(controls), |ui| {
                     ScrollArea::vertical()
                         .id_salt("player-editor-controls")
@@ -2998,9 +3300,8 @@ impl App {
         if let Some(kind) = asset {
             let dir = self.dir.join("player-assets");
             self.job(move || {
-                let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Image", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
-                    .pick_file()
+                let Some(path) =
+                    file_dialog::file("Image", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])?
                 else {
                     return Ok(Job::Cancelled);
                 };
@@ -3016,16 +3317,18 @@ impl App {
                 lyrics_font_size: self.library.offline.lyrics_font_size,
             };
             self.job(move || {
-                let dialog =
-                    rfd::FileDialog::new().add_filter("wdvx preset", &["convxpreset", "zip"]);
+                let extensions = &["convxpreset", "zip"];
                 if export {
-                    let Some(path) = dialog.set_file_name("wdvx.convxpreset").save_file() else {
+                    let written =
+                        file_dialog::save("wdvx.convxpreset", "wdvx preset", extensions, |path| {
+                            preset::write(path, &dir, desktop)
+                        })?;
+                    if !written {
                         return Ok(Job::Cancelled);
-                    };
-                    preset::write(&path, &dir, desktop)?;
+                    }
                     Ok(Job::Notice("Player preset saved.".into()))
                 } else {
-                    let Some(path) = dialog.pick_file() else {
+                    let Some(path) = file_dialog::file("wdvx preset", extensions)? else {
                         return Ok(Job::Cancelled);
                     };
                     Ok(Job::Preset(Box::new(preset::read(&path, &dir)?)))

@@ -31,6 +31,7 @@ impl Format {
 
 /// FFmpeg next to the executable (portable packages bundle it under
 /// `ffmpeg/bin/` on Windows) or, failing that, one found on PATH.
+#[cfg(not(target_os = "android"))]
 fn ffmpeg_path() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -48,6 +49,9 @@ fn ffmpeg_path() -> PathBuf {
     }
     PathBuf::from("ffmpeg")
 }
+
+#[cfg(target_os = "android")]
+use crate::android::ffmpeg as ffmpeg_path;
 
 fn run(source: &Path, target: &Path, format: Format) -> Result<()> {
     let codec = match format {
@@ -101,7 +105,18 @@ pub fn decode_to_wav(source: &Path) -> Result<File> {
     Ok(File::open(temp.path())?)
 }
 
-pub fn convert(source: &Path, folder: &Path, format: Format) -> Result<PathBuf> {
+pub fn convert(source: &Path, folder: &Path, format: Format) -> Result<()> {
+    #[cfg(target_os = "android")]
+    if folder.to_string_lossy().starts_with("content://") {
+        let temporary = tempfile::tempdir()?;
+        let output = convert_to_path(source, temporary.path(), format)?;
+        return crate::android::export_folder(folder, &output);
+    }
+    convert_to_path(source, folder, format)?;
+    Ok(())
+}
+
+fn convert_to_path(source: &Path, folder: &Path, format: Format) -> Result<PathBuf> {
     let stem = source
         .file_stem()
         .ok_or("Audio file has no name")?
